@@ -3097,7 +3097,7 @@ mod tests {
 
         // The same table src/lib/sttLanguages.test.ts reads.
         let table: serde_json::Value =
-            serde_json::from_str(include_str!("../../../src/lib/autoDetectCases.json")).unwrap();
+            serde_json::from_str(include_str!("../../../contracts/autoDetectCases.json")).unwrap();
         for (model, label) in table["deepgramLabels"].as_object().unwrap() {
             assert_eq!(deepgram_model_label(model), label.as_str().unwrap(), "{model}");
         }

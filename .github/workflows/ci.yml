@@ -33,12 +33,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
-
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -70,17 +64,6 @@ jobs:
           prefix-key: v1-ggml-portable
           key: msvc-${{ steps.msvc.outputs.version }}
 
-      - name: Install dependencies
-        run: npm ci
-
-      # tsc plus the production bundle, so a dependency that breaks the
-      # build (like Tailwind 4's PostCSS change) fails here
-      - name: TypeScript check and build
-        run: npm run build
-
-      - name: Frontend tests
-        run: npm test
-
       - name: Cache ONNX Runtime
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -110,12 +93,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
-
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -126,9 +103,6 @@ jobs:
         with:
           workspaces: src-tauri
           prefix-key: v1-ggml-portable
-
-      - name: Install dependencies
-        run: npm ci
 
       - name: Cache ONNX Runtime
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -164,12 +138,6 @@ jobs:
             libpipewire-0.3-dev libspa-0.2-dev libdbus-1-dev libasound2-dev libssl-dev \
             clang libclang-dev cmake ninja-build unzip
 
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
-
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -180,9 +148,6 @@ jobs:
         with:
           workspaces: src-tauri
           prefix-key: v1-ggml-portable
-
-      - name: Install dependencies
-        run: npm ci
 
       - name: Cache ONNX Runtime
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

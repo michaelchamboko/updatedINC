@@ -305,17 +305,18 @@ mod tests {
         QuestionDetector::new().detect_questions_with(text, 0, "Them", lexicon).first().map(|q| q.confidence)
     }
 
-    /// The codes the transcription pickers offer ("de-DE"), from src/lib/sttLanguages.ts.
+    /// The codes the transcription pickers offer ("de-DE"), from contracts/stt_languages.json.
     fn transcription_primaries() -> BTreeSet<String> {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("src").join("lib").join("sttLanguages.ts");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("contracts").join("stt_languages.json");
         let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
-        let codes: BTreeSet<String> = source
-            .lines()
-            .filter_map(|line| {
-                let rest = line.trim_start().strip_prefix("{ value: \"")?;
-                Some(primary_subtag(&rest[..rest.find('"')?]))
-            })
-            .filter(|primary| primary != "auto" && !primary.is_empty())
+        let parsed: serde_json::Value = serde_json::from_str(&source).unwrap();
+        let codes: BTreeSet<String> = parsed["languages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .filter(|primary| *primary != "auto" && !primary.is_empty())
+            .map(|s| primary_subtag(s))
             .collect();
         assert!(codes.len() > 10, "found only {codes:?} in {}", path.display());
         codes
@@ -346,7 +347,7 @@ mod tests {
             assert_eq!(pack.code, *stem, "the code of {stem}.toml must be its file name");
             assert!(
                 known.contains(&primary_subtag(&pack.code)),
-                "{who} is not a transcription language code of the app (src/lib/sttLanguages.ts)"
+                "{who} is not a transcription language code of the app (contracts/stt_languages.json)"
             );
             assert!(primaries.insert(primary_subtag(&pack.code)), "{who}: another pack already reads this language");
             assert!(!pack.name.trim().is_empty(), "{who}: the name is empty");

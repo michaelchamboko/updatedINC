@@ -53,7 +53,7 @@ pub fn fold_char(c: char) -> Option<char> {
 // (family, keycap, flags), and the glyph-choice selectors after Han characters and symbols. It is
 // a single linear pass without regular expressions. The same rules run in TypeScript
 // (`workspace/chat/instructionText.ts`); both are checked against
-// `src/contracts/vectors/instruction_text.json`.
+// `contracts/vectors/instruction_text.json`.
 
 /// Everything invisible that this pass removes: control characters, the Unicode default-ignorable and
 /// format (Cf) characters, the tag block, noncharacters. Kept on purpose: the Arabic number signs
@@ -806,7 +806,7 @@ mod strip_hidden_table_tests {
     use super::*;
 
     /// Every code point (surrogates apart) in nine contexts, hashed (FNV-1a over values) and compared with
-    /// the hash the TypeScript test checks (`src/contracts/vectors/strip_hidden_table.json`).
+    /// the hash the TypeScript test checks (`contracts/vectors/strip_hidden_table.json`).
     #[test]
     fn every_code_point_agrees_with_the_dialog() {
         let contexts: [(&[u32], &[u32]); 9] = [
@@ -833,7 +833,7 @@ mod strip_hidden_table_tests {
                 mix(0x7fff_ffff);
             }
         }
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("src").join("contracts").join("vectors").join("strip_hidden_table.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("contracts").join("vectors").join("strip_hidden_table.json");
         let table: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(format!("{h:08x}"), table["hash"].as_str().unwrap());
     }

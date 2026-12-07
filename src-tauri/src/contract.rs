@@ -1,5 +1,5 @@
 //! Shared contract tests: what the webview sends and receives, written once as a JSON
-//! file in `src/contracts/fixtures/<name>.json` and checked from both sides.
+//! file in `contracts/fixtures/<name>.json` and checked from both sides.
 //!
 //! * A **command** fixture is the exact arguments object `invoke(name, args)` passes
 //!   (top-level keys camelCase, nested structs snake_case).
@@ -19,7 +19,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 pub fn fixtures_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("src").join("contracts").join("fixtures")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("contracts").join("fixtures")
 }
 
 fn path_of(name: &str) -> PathBuf {
@@ -47,7 +47,7 @@ pub fn check<T: Serialize>(name: &str, value: &T) {
     let expected = read(name);
     assert_eq!(
         expected, actual,
-        "contract `{name}` differs from src/contracts/fixtures/{name}.json (NEXQ_REWRITE_CONTRACTS=1 rewrites it; the TS side must change with it)"
+        "contract `{name}` differs from contracts/fixtures/{name}.json (NEXQ_REWRITE_CONTRACTS=1 rewrites it; the TS side must change with it)"
     );
 }
 
@@ -310,7 +310,7 @@ Ship it.".into() };
                 missing.push(format!("event {name} (emitted in {file})"));
             }
         }
-        assert!(missing.is_empty(), "no fixture in src/contracts/fixtures for:\n  {}\nAdd <name>.json (assert_contract! or by hand), or list it as pending with its owner.", missing.join("\n  "));
+        assert!(missing.is_empty(), "no fixture in contracts/fixtures for:\n  {}\nAdd <name>.json (assert_contract! or by hand), or list it as pending with its owner.", missing.join("\n  "));
     }
 
     // ---- a fixture carries exactly the arguments of its command

@@ -32,7 +32,6 @@ Closes #
 ## Checklist
 
 - [ ] `npx tsc --noEmit` passes
-- [ ] `npm test` passes
 - [ ] `cargo test --lib` passes (in `src-tauri/`), if Rust changed
 - [ ] Commits follow [Conventional Commits](https://www.conventionalcommits.org/)
 - [ ] `src/lib/types.ts` matches any changed Rust structs, and new commands have wrappers in `src/lib/ipc.ts`

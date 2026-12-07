@@ -1,1 +1,0 @@
-export { MeetingDetails } from "./MeetingDetailsContainer";

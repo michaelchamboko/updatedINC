@@ -294,7 +294,7 @@ mod instruction_text_tests {
     }
 
     fn vectors() -> Vec<Vector> {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("src").join("contracts").join("vectors").join("instruction_text.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("contracts").join("vectors").join("instruction_text.json");
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         serde_json::from_str(&text).expect("vectors are JSON")
     }

@@ -871,13 +871,13 @@ mod tests {
             })
             .collect();
         let current = serde_json::to_value(&current).unwrap();
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("src").join("settings").join("__fixtures__").join("registry-benchmarks.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join("registry-benchmarks.json");
         if std::env::var("NEXQ_UPDATE_FIXTURES").is_ok_and(|v| v == "1") {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, serde_json::to_string_pretty(&current).unwrap() + "\n").unwrap();
         }
         let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("the fixture exists")).unwrap();
-        assert_eq!(saved, current, "src/settings/__fixtures__/registry-benchmarks.json is out of date: run with NEXQ_UPDATE_FIXTURES=1");
+        assert_eq!(saved, current, "src-tauri/fixtures/registry-benchmarks.json is out of date: run with NEXQ_UPDATE_FIXTURES=1");
     }
 
     #[test]

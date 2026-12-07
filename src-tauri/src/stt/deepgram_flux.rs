@@ -311,7 +311,7 @@ mod tests {
     #[test]
     fn multilingual_languages_match_the_shared_table() {
         let table: serde_json::Value =
-            serde_json::from_str(include_str!("../../../src/lib/autoDetectCases.json")).unwrap();
+            serde_json::from_str(include_str!("../../../contracts/autoDetectCases.json")).unwrap();
         let shared: Vec<&str> = table["fluxMultiLanguages"]
             .as_array()
             .unwrap()
