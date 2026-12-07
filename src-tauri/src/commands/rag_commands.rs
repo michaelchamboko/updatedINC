@@ -252,7 +252,7 @@ pub async fn pull_embedding_model(
         mgr.embedder_url()
     };
 
-    OllamaEmbedder::pull_model(&base_url, &model, app_handle).await
+    OllamaEmbedder::pull_model(&base_url, &model, std::sync::Arc::new(crate::events::TauriEvents(app_handle.clone()))).await
 }
 
 /// Remove the RAG index for a single file without touching other files.

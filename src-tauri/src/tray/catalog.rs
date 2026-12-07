@@ -2,12 +2,12 @@
 //! file pickers and of the meeting-detected window (NexQ sends no OS notifications of its own yet; when it does, they go
 //! here too). English is the source text.
 //!
-//! The text lives in `src/i18n/locales/<code>/tray.json`, next to the other catalogs, and `build.rs`
+//! The text lives in `src-tauri/locales/<code>/tray.json`, next to the other catalogs, and `build.rs`
 //! turns every `tray.json` and `language.json` into a table at build time (`tray_catalog.rs` in
 //! OUT_DIR). Adding a language is adding its folder: nothing here changes. English must have every
 //! `Msg` (a test checks it); another language may have only some, and a message it lacks shows in
 //! English. A language without a table (the "en-XA" pseudo language) shows English.
-//! Error and status text the windows show comes from `src/i18n/locales/<code>/backend.json` instead (see `user_error.rs`).
+//! Error and status text the windows show comes from `src-tauri/locales/<code>/backend.json` instead (see `user_error.rs`).
 //! The wording follows `src/i18n/termbase.json`.
 //! No em or en dashes anywhere: the tooltip reads "NexQ: state" (zh-CN and ja: "NexQ · state").
 //!
@@ -271,7 +271,7 @@ mod tests {
             assert!(KNOWN_LANGUAGES.contains(code), "{code} is not a known language");
         }
         // Every folder with a language.json is known, and nothing else is (but the pseudo language).
-        let locales = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/i18n/locales");
+        let locales = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src-tauri/locales");
         let mut folders: Vec<String> = std::fs::read_dir(locales)
             .unwrap()
             .filter_map(|e| e.ok())

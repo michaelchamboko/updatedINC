@@ -30,7 +30,7 @@ mod eval_harness;
 
 use provider::{STTProvider, STTProviderType, TranscriptResult};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 use tokio::sync::mpsc;
 
 use crate::audio::{AudioChunk, AudioSource};

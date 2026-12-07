@@ -19,7 +19,7 @@ struct TauriEmitter(AppHandle);
 
 impl Emitter for TauriEmitter {
     fn emit(&self, event: &str, payload: Value) {
-        let _ = self.0.emit(event, payload);
+        let _ = tauri::Emitter::emit(&self.0, event, payload);
     }
 }
 

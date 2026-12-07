@@ -4,7 +4,7 @@
 //! will not download) returns `Result<T, UserError>`. It reaches the window as
 //! `{ code, params, message }`:
 //!
-//! - `code` names the text in `src/i18n/locales/<lang>/backend.json` (`"context.pdfParser"`; the
+//! - `code` names the text in `src-tauri/locales/<lang>/backend.json` (`"context.pdfParser"`; the
 //!   nested JSON keys joined with dots). The window turns it into the user's language
 //!   (`src/lib/backendMessage.ts`).
 //! - `params` fill the `{{placeholders}}` of that text. A number named `count` picks the plural
@@ -18,7 +18,7 @@
 //! already returns keep working.
 //!
 //! Text for people that only Rust shows (the tray, the file picker titles, the title of the
-//! meeting-detected window) is in `src/i18n/locales/<lang>/tray.json` (`crate::tray::catalog`).
+//! meeting-detected window) is in `src-tauri/locales/<lang>/tray.json` (`crate::tray::catalog`).
 //! Text only for the log stays English and is not a `UserError`.
 
 use serde::{Deserialize, Serialize};
@@ -78,7 +78,7 @@ impl UserError {
     pub fn new(code: &str) -> Self {
         let params = Map::new();
         let message = english(code, &params).unwrap_or_else(|| {
-            debug_assert!(false, "{code} is not in src/i18n/locales/en/backend.json");
+            debug_assert!(false, "{code} is not in src-tauri/locales/en/backend.json");
             log::warn!("The code {code} is not in the backend catalog; the person sees the code itself");
             code.to_string()
         });
@@ -420,7 +420,7 @@ mod tests {
         }
         for (code, file) in codes {
             let known = catalog(&code).is_some() || catalog(&format!("{code}_other")).is_some();
-            assert!(known, "{code} (used in {file}) is not in src/i18n/locales/en/backend.json");
+            assert!(known, "{code} (used in {file}) is not in src-tauri/locales/en/backend.json");
         }
     }
 

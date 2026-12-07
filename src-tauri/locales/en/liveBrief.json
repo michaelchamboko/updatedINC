@@ -1,0 +1,125 @@
+{
+  "title": "Brief",
+  "emptyBeforeMeeting": "The brief appears here once a meeting has started.",
+  "actions": {
+    "refresh": "Refresh",
+    "resume": "Resume",
+    "resumeLabel": "Resume the brief",
+    "startAgain": "Start again",
+    "startAgainSr": "Start the brief again",
+    "turnOn": "Turn on the brief",
+    "keepGoing": "Keep going",
+    "stop": "Stop",
+    "changeModel": "Change model",
+    "tryAgain": "Try again",
+    "dismiss": "Dismiss",
+    "done": "Done"
+  },
+  "menu": {
+    "label": "Brief options",
+    "pause": "Pause the brief",
+    "settings": "Model and limit",
+    "off": "Turn the brief off"
+  },
+  "help": {
+    "refresh": "Builds a fresh sheet from what was said and what the workspace knows about it.",
+    "briefOptions": "Brief options. Pause the brief, change its model and limit, or turn it off.",
+    "age": "When this sheet was made.",
+    "resume": "Continues the brief where it paused.",
+    "startAgain": "Starts the brief again for this meeting.",
+    "turnOn": "Turns the brief on for this workspace.",
+    "keepGoing": "Lets the brief use more tokens and carry on.",
+    "stop": "Pauses the brief. You can resume it later.",
+    "changeModel": "Opens the model and limit settings for the brief.",
+    "tryAgain": "Asks the model for the sheet again.",
+    "dismiss": "Hides this message.",
+    "done": "Closes the settings.",
+    "pin": "Keeps this topic at the top and open, even after the talk moves on.",
+    "unpin": "Lets this topic fold away again when the talk moves on.",
+    "ask": "Asks the assistant about this topic. It gets the topic, the key point and these facts.",
+    "askBusy": "An answer is being written. Ask again when it is done.",
+    "fold": "Folds this topic into one line.",
+    "unfold": "Shows the key point and the facts of this topic."
+  },
+  "card": {
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "ask": "Ask about this",
+    "askLabel": "Ask about this topic: {{topic}}",
+    "pinLabel": "Pin this topic: {{topic}}",
+    "unpinLabel": "Unpin this topic: {{topic}}"
+  },
+  "ask": {
+    "failed": "The question about this topic could not be sent.",
+    "question": "Tell me more about this topic from the meeting: {{topic}}.",
+    "questionPoint": "Tell me more about this topic from the meeting: {{topic}}. Key point: {{point}}",
+    "questionFacts": "Tell me more about this topic from the meeting: {{topic}}. What the workspace says: {{facts}}",
+    "questionPointFacts": "Tell me more about this topic from the meeting: {{topic}}. Key point: {{point}} What the workspace says: {{facts}}"
+  },
+  "capped": {
+    "title": "Keep the brief going?",
+    "body": "It used {{used}} tokens, the limit you set. Keep going adds {{more}} more."
+  },
+  "failed": {
+    "stopped": "The brief stopped",
+    "paused": "The brief paused",
+    "noAnswer": "The model could not answer."
+  },
+  "notice": {
+    "title": "Not refreshed"
+  },
+  "error": {
+    "title": "That did not work"
+  },
+  "intro": {
+    "body": "While you talk, NexQ looks through this workspace for what is known about the topic and keeps a short sheet. Live answers use it. It sends the transcript and the matching passages to your chosen model."
+  },
+  "sheet": {
+    "finding": "Finding what’s known about the new topic",
+    "listening": "Nothing to show yet",
+    "hidden": "The old sheet is hidden so answers do not use it.",
+    "findingLate": "Nothing found for the new topic yet",
+    "findingLateBody": "This is taking longer than expected. Press Refresh to look again.",
+    "first": "The brief fills in as the meeting goes. Each topic gets its own card.",
+    "noFacts": "Nothing in the workspace matches this topic.",
+    "facts": "Facts about this topic",
+    "stale": "Too old for answers. Refresh to use it again.",
+    "fresh": "Answers use this brief while it is fresh.",
+    "openSource": "Open source: {{title}}",
+    "cut": "Cut short because it is very long. Open the source to read the rest.",
+    "cutLabel": "Cut short",
+    "nowDiscussing": "Now discussing",
+    "topics": "Topics of this meeting",
+    "earlierTopics": "Earlier topics"
+  },
+  "dialog": {
+    "title": "Brief settings"
+  },
+  "age": {
+    "justNow": "just now",
+    "seconds": "{{n}} s ago",
+    "minutes": "{{n}} min ago",
+    "hours": "{{n}} h ago"
+  },
+  "source": {
+    "kind": {
+      "meeting": "Meeting",
+      "document": "Document",
+      "folder": "Folder file",
+      "talkingPoint": "Talking point"
+    },
+    "kindAt": "{{kind}} at {{time}}",
+    "opens": {
+      "meetingAt": "Opens this meeting in the main window, at {{time}}.",
+      "meeting": "Opens this meeting in the main window.",
+      "document": "Opens this document in the Library.",
+      "file": "Shows this file from your folder in the main window.",
+      "folder": "Opens this folder in the Library.",
+      "talkingPoint": "Opens this talking point in the main window."
+    },
+    "opensStealth": "Hide from screen share is on, so the main window stays hidden. It is made ready there for later.",
+    "noTarget": "This source cannot be opened. NexQ did not keep where it came from.",
+    "label": "Source: {{title}}",
+    "readyToast": "Ready in the main window. Hide from screen share is on, so that window stays hidden."
+  }
+}

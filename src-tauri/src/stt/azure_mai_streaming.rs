@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tauri::{
     ipc::{Channel, Response},
-    AppHandle, Emitter, Manager, State, WebviewWindow,
+    AppHandle, Manager, State, WebviewWindow,
 };
 use tokio::{
     sync::{mpsc, Mutex as AsyncMutex},
@@ -347,7 +347,7 @@ fn status(app: &AppHandle, party: &str, state: &str, message: Option<&str>) {
     if let Some(text) = message {
         crate::user_error::tag_event(&mut event, text);
     }
-    crate::events::emit_payload(&app, "stt_connection_status", event);
+    crate::events::emit_payload(app, "stt_connection_status", event);
 }
 
 /// After a retryable failure, decide whether to reconnect now. The first call

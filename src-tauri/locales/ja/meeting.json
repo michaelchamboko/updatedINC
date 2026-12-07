@@ -1,0 +1,393 @@
+{
+  "container": {
+    "loading": "会議データを読み込んでいます…",
+    "notFound": "会議が見つかりません",
+    "demoNotFound": "デモの会議が見つかりません",
+    "loadFailed": "会議を読み込めませんでした",
+    "goBack": "戻る",
+    "removedByCleanup": "この会議は、設定で指定したクリーンアップによって削除されました",
+    "speakerSaveFailed": "話者名を保存できませんでした",
+    "noTranscriptToAsk": "この会議には、質問の対象となる文字起こしがありません",
+    "regenerate": {
+      "title": "要約を再生成しますか？",
+      "body": "「{{label}}」に切り替えました。要約は、切り替え前の文字起こしから作成されています。",
+      "confirm": "要約を再生成",
+      "cancel": "今はしない"
+    },
+    "privateAsk": {
+      "cancel": "キャンセル",
+      "ai": {
+        "title": "この非公開の会議をAIに送りますか？",
+        "body": "この会議はAIに使わせない設定です。続けると、{{service}}に今回だけ文章が送られます。会議は非公開のままです。",
+        "confirm": "今回だけ送る"
+      },
+      "translate": {
+        "title": "この非公開の会議を翻訳しますか？",
+        "body": "この会議はAIに使わせない設定です。続けると、翻訳のために{{service}}へ文章が送られます。会議は非公開のままです。",
+        "confirm": "翻訳する"
+      },
+      "speech": {
+        "title": "この非公開の録音をクラウドサービスに送りますか？",
+        "body": "この会議はAIに使わせない設定です。続けると、録音が{{service}}にアップロードされ、文字に変換されます。会議は非公開のままです。",
+        "confirm": "アップロードして文字起こし"
+      },
+      "export": {
+        "title": "この非公開の会議を、AIが読める場所に保存しますか？",
+        "body": "この会議はAIに使わせない設定ですが、AIチャットが読むライブラリのフォルダー「{{service}}」に保存しようとしています。ファイルの内容は、AIモデルに送られることがあります。",
+        "confirm": "ここに保存"
+      }
+    }
+  },
+  "units": {
+    "ms": "{{ms}}ms",
+    "perMinute": "{{value}}/分"
+  },
+  "header": {
+    "back": "戻る",
+    "saveTitle": "タイトルを保存",
+    "cancelEditing": "編集をキャンセル",
+    "segments_other": "{{count}}個のセグメント",
+    "inProgress": "進行中",
+    "keep": "保持",
+    "kept": "保持済み",
+    "keepFailed": "この会議を保持できませんでした。もう一度お試しください。",
+    "unpinFailed": "この会議の固定を解除できませんでした。もう一度お試しください。",
+    "stats": {
+      "duration": "時間",
+      "words": "語数",
+      "pace": "話す速さ",
+      "you": "自分",
+      "them": "相手",
+      "ai": "AI",
+      "latency": "遅延"
+    },
+    "aiPrivate": "AIに使わせない",
+    "aiPrivateHelp": "自動ではAIに送られません。AIが必要な操作を始めるときは、先にNexQが確認します。会議についての質問、要約、アクションアイテム、ブックマークと記憶の提案、ノートの更新のほか、クラウドサービスでの翻訳や録音の文字起こしが対象です。AIチャットが読むライブラリのフォルダーへの保存も、先に確認します。ワークスペースのチャット、自動の要約、自動の記憶提案、ほかのAIアプリは、この会議を使いません。このPCでは引き続き検索できます。",
+    "aiPrivateFailed": "「AIに使わせない」を変更できませんでした：{{error}}",
+    "aiPrivateLiveTip": "会議が終わってから、AIに使わせない設定にできます。"
+  },
+  "tabs": {
+    "sections": "会議のセクション",
+    "transcript": "文字起こし",
+    "summary": "要約",
+    "notes": "ノート",
+    "ask": "質問",
+    "aiLog": "AIログ",
+    "speakers": "話者",
+    "actions": "アクション",
+    "bookmarks": "ブックマーク",
+    "aiActions": "AIアクション",
+    "ai": "AI",
+    "menu": {
+      "writingSummary": "要約を作成中",
+      "regenerateSummary": "要約を再生成",
+      "generateSummary": "要約を生成",
+      "findingActions": "アクションアイテムを検索中",
+      "extractActions": "アクションアイテムを抽出",
+      "findingBookmarks": "ブックマークを検索中",
+      "suggestBookmarks": "ブックマークを提案",
+      "help": {
+        "summary": "AIモデルでこの会議の要約を書きます。文字起こしがそのモデルに送られます。",
+        "actions": "AIモデルでこの会議のアクションアイテムを見つけます。文字起こしがそのモデルに送られます。",
+        "bookmarks": "AIモデルでこの会議の重要な場面のブックマークを提案します。文字起こしがそのモデルに送られます。"
+      }
+    }
+  },
+  "actionRow": {
+    "label": "会議のアクション",
+    "groups": {
+      "ai": "AI",
+      "organize": "整理",
+      "share": "共有"
+    },
+    "workspace": "ワークスペース",
+    "sections": {
+      "transcript": "文字起こしから",
+      "people": "記憶と人"
+    },
+    "suggestMemoryLive": "記憶の提案は、会議が終わってから行われます。",
+    "suggestMemoryNoTranscript": "この会議には読み取れる文字起こしがありません。",
+    "recognizeLive": "会議が終わると使えます。"
+  },
+  "export": {
+    "button": "エクスポート",
+    "meeting": "会議をエクスポート",
+    "options": "エクスポートのオプション",
+    "exportAs": "エクスポート形式",
+    "formattedFor": "{{scenario}}向けの形式",
+    "formats": {
+      "markdown": {
+        "label": "Markdown",
+        "description": "文字起こし全文と要約"
+      },
+      "srt": {
+        "label": "SRT字幕",
+        "description": "タイミング付きの字幕ファイル"
+      },
+      "vtt": {
+        "label": "WebVTT字幕",
+        "description": "Webプレーヤー向けのタイミング付きキャプション"
+      },
+      "json": {
+        "label": "JSON",
+        "description": "構造化データのエクスポート"
+      }
+    },
+    "scenarioFormats": {
+      "studyNotes": "学習ノート",
+      "meetingMinutes": "議事録"
+    }
+  },
+  "summary": {
+    "generating": "要約を生成しています…",
+    "cancel": "キャンセル",
+    "aiGenerated": "AI生成",
+    "copy": "コピー",
+    "export": "エクスポート",
+    "none": "要約はまだありません",
+    "noneHint": "NexQがAIモデルで文字起こしから要約を書きます",
+    "copied": "クリップボードにコピーしました",
+    "copyFailed": "クリップボードにコピーできませんでした",
+    "summarize": "要約する",
+    "tryAgain": "再試行",
+    "autoFailed": "要約を書けませんでした：{{reason}}"
+  },
+  "notes": {
+    "title": "ノート",
+    "copyAsMarkdown": "Markdownとしてコピー",
+    "copied": "ノートをコピーしました",
+    "saveAsFile": "ファイルとして保存",
+    "fileName": "{{title}}のノート",
+    "fileNameFallback": "会議",
+    "markdownFilter": "Markdown",
+    "state": "ノートの状態",
+    "updating": "更新しています",
+    "update": "ノートを更新",
+    "keepGoing": "続ける",
+    "notUpdated": "更新されませんでした",
+    "failed": "うまくいきませんでした",
+    "loading": "ノートを読み込んでいます",
+    "nothingTitle": "ノートなし",
+    "noneTitle": "この会議のノートはありません",
+    "noneBody": "会議ウィンドウでライブノートをオンにすると、ここに保存され、編集やエクスポートができます。"
+  },
+  "ask": {
+    "placeholder": "この会議について質問…",
+    "label": "この会議について質問",
+    "stopAnswer": "回答を停止",
+    "stop": "停止",
+    "send": "質問を送信",
+    "waitForTask": "現在のAIタスクが終わるまでお待ちください",
+    "hint": "Enterで送信 · Shift+Enterで改行",
+    "emptyTitle": "この会議について何でも質問できます",
+    "emptyBody": "質問と回答は、会議とともに保存されます。",
+    "suggestions": {
+      "decided": "何が決まりましたか？",
+      "openQuestions": "未解決の質問は何ですか？",
+      "whoDoesWhat": "誰が何をすることに同意しましたか？"
+    },
+    "loading": "会話を読み込んでいます…",
+    "loadError": "以前の質問を読み込めませんでした：{{error}}",
+    "loadingSources": "ソースを読み込んでいます…",
+    "thinking": "考え中…",
+    "stopped": "停止しました · 保存されていません",
+    "session": {
+      "starting": "セッションを起動しています…",
+      "ready": "準備完了",
+      "error": "セッションを利用できません"
+    }
+  },
+  "aiLog": {
+    "none": "AIとのやり取りはありません",
+    "askThisMeeting": "この会議に質問"
+  },
+  "bookmarks": {
+    "none": "ブックマークはまだありません",
+    "noneHint": "「文字起こし」タブからブックマークを追加できます",
+    "analyzing": "分析しています…",
+    "suggestAll": "ブックマークを提案",
+    "suggest": "提案",
+    "count_other": "ブックマーク{{count}}件",
+    "aiSuggestions": "AIの提案",
+    "acceptAll": "すべて承認",
+    "accept": "提案を承認",
+    "dismiss": "提案を閉じる",
+    "goTo": "文字起こしのこの位置に移動",
+    "notePlaceholder": "メモを追加…",
+    "clickToEdit": "クリックしてメモを編集",
+    "noNote": "メモなし。クリックして追加",
+    "editNote": "メモを編集",
+    "delete": "ブックマークを削除",
+    "updateFailed": "ブックマークのメモを更新できませんでした",
+    "deleteFailed": "ブックマークを削除できませんでした"
+  },
+  "actions": {
+    "doubleClickEdit": "ダブルクリックして編集",
+    "seek": "この位置に移動",
+    "edit": "編集",
+    "delete": "削除",
+    "saveEdit": "編集を保存",
+    "cancelEdit": "編集をキャンセル",
+    "markIncomplete": "未完了にする",
+    "markComplete": "完了にする",
+    "saveFailed": "編集を保存できませんでした",
+    "deleteFailed": "削除できませんでした",
+    "reorderFailed": "並べ替えられませんでした",
+    "copiedToast": "アクションアイテムをクリップボードにコピーしました",
+    "exportHeading": "# アクションアイテム：{{title}}",
+    "confirmReplace_other": "既存のアクションアイテム{{count}}件が置き換えられます。続行しますか？",
+    "replaceTitle": "アクションアイテムを置き換えますか？",
+    "replaceConfirm": "置き換える",
+    "analyzing": "文字起こしを分析しています…",
+    "extractingHint": "アクションアイテム、担当、フォローアップを抽出しています",
+    "cancel": "キャンセル",
+    "tryAgain": "再試行",
+    "completed": "{{total}}件中{{done}}件が完了",
+    "copy": "コピー",
+    "copyTip": "アクションアイテムをクリップボードにコピー",
+    "reextract": "再抽出",
+    "reextractTip": "アクションアイテムを再抽出",
+    "emptyTitle": "アクションアイテムを抽出",
+    "emptyBody": "AIが文字起こし全体を分析して、アクションアイテム、担当、フォローアップを見つけます",
+    "extractTip": {
+      "noTranscript": "文字起こしなし",
+      "configureLlm": "LLMを設定",
+      "waitForAi": "AIの処理が終わるまでお待ちください",
+      "ready": "アクションアイテムを抽出"
+    }
+  },
+  "translations": {
+    "title": "翻訳",
+    "coverage": "{{done}} / {{total}}",
+    "inline": "インライン",
+    "hover": "ホバー",
+    "retranslate": "不一致の{{n}}件を再翻訳",
+    "hide": "翻訳を非表示",
+    "show": "翻訳を表示"
+  },
+  "help": {
+    "export": "この会議を、Markdown、字幕、またはJSONのファイルとして保存します。",
+    "generateSummary": "AIモデルでこの会議の要約を作成します。",
+    "aiActions": "文字起こしから、要約の作成、アクションアイテムの検索、ブックマークの提案を行います。覚えておく内容の提案、話した人の認識、記憶用モデルの選択もここから行えます。",
+    "ask": "この会議についての質問をAIモデルに送信します。回答は会議とともに保存されます。",
+    "stop": "回答を停止します。ここまでに書かれた内容は保存されません。",
+    "bookmarkSuggest": "印を付ける価値のある場面を、AIモデルに選んでもらいます。どれを残すかは自分で選べます。",
+    "bookmarkAccept": "この場面をブックマークに追加します。",
+    "bookmarkDismiss": "この提案を削除します。何も追加されません。",
+    "bookmarkDelete": "このブックマークを削除します。文字起こしの行は残ります。",
+    "tryAgainSummary": "文字起こしからもう一度要約を書きます。自動で再試行されることはありません。"
+  },
+  "speakersTab": {
+    "saveName": "名前を保存",
+    "cancel": "キャンセル",
+    "rename": "{{name}}の名前を変更",
+    "originally": "元の名前：{{id}}",
+    "talkTime": "発話時間{{time}}",
+    "segments_other": "{{formatted}}個のセグメント",
+    "words_other": "{{formatted}}語",
+    "microphone": "マイク",
+    "systemAudio": "このPCの音声",
+    "emptyTitle": "話者データなし",
+    "emptyBody": "話者データは、話者分離を使った会議の後に表示されます",
+    "header_other": "話者{{count}}人",
+    "people": {
+      "recognized": "NexQが記憶している声から名前を付けました。違う場合は名前を変更してください。",
+      "same": "{{meeting}}の{{name}}と同じ人ですか？",
+      "sameBefore": "以前の{{name}}と同じ人ですか？",
+      "candidateHelp": "この話者を{{name}}に結び付けます。次回からその声が名前の自動入力に役立ちます。",
+      "candidateMeta": "{{meeting}}、{{date}}",
+      "newPerson": "新しい人",
+      "newPersonHelp": "別の{{name}}です。新しい人として追加します。",
+      "which": "どの{{name}}ですか？",
+      "chooseInTab": "{{name}}という名前の人が複数います。「話者」タブでどの人か選んでください。",
+      "openSpeakers": "話者を開く",
+      "dismiss": "名前の変更を取り消す",
+      "remember": "{{name}}さんの声を覚えますか?",
+      "rememberHelp": "{{name}}さんの短い声の特徴をこの PC に保存し、ほかの会議で名前を付けられるようにします。どこにも送信されません。",
+      "rememberYes": "覚える",
+      "update": "この会議で{{name}}さんの声を更新しますか?",
+      "updateHelp": "この会議の声を、NexQ が知っている{{name}}さんの声に加えます。1 人につき最大 8 件まで保持されます。",
+      "updateYes": "更新",
+      "notNow": "今はしない",
+      "notNowHelp": "名前はそのままで、何も学習しません。",
+      "noPrint": "この会議では、この話者の声がまだ NexQ にありません。",
+      "findVoice": "この声を探す",
+      "findVoiceHelp": "この PC 上で録音を聞き、この会議の声を調べます。データは PC の外に出ません。",
+      "finding": "この声を探しています",
+      "notFound": "録音の中にこの声が見つかりませんでした。"
+    }
+  },
+  "recognize": {
+    "title": "人を認識",
+    "action": "人を認識",
+    "help": "この会議の各声を、名前を付けた人と照合します。このPCのローカル音声モデルで動作し、何も外部に送信されません。会議にまだ話者がいない場合は、先に声を区別します。何かが保存される前に、誰が誰かをご確認いただけます。",
+    "offReason": "これを使うには、設定で「名前を付けた人を認識」をオンにしてください。",
+    "openSettings": "設定を開く",
+    "openSettingsTip": "設定を開きます。そこで「名前を付けた人を認識」をオンにできます。",
+    "working": "人を認識中",
+    "stopped": "人の認識が止まりました",
+    "counts_other": "話者{{count}}人、名前あり{{named}}人",
+    "noSpeakers": "話者はまだいません",
+    "step": {
+      "separate": "声を分けています",
+      "read": "声を読み取っています {{done}}/{{total}}",
+      "readPlain": "声を読み取っています",
+      "match": "照合しています"
+    },
+    "progressLabel": "「人を認識」の進行状況",
+    "cancel": "キャンセル",
+    "cancelTip": "今すぐ止めます。何も保存されません。",
+    "retry": "再試行",
+    "remove": "削除",
+    "reviewResults": "結果を確認",
+    "review": {
+      "title": "この会議で誰が話しましたか?",
+      "description": "NexQ は各声を、名前を付けた人と照合しました。「名前を保存」を押すまで何も変わりません。",
+      "empty": "この録音には声が見つかりませんでした。",
+      "counts": "認識済み: {{recognized}} · 新しい声: {{fresh}} · 要確認: {{check}}",
+      "colSpeaker": "話者",
+      "colWho": "誰ですか?",
+      "apply": "{{name}}の変更を適用",
+      "playClip": "この声の短いサンプルを再生します。",
+      "stopClip": "サンプルを止めます。",
+      "noClip": "この声のクリアなサンプルがありません。",
+      "noRecording": "この会議には再生できる録音がありません。",
+      "playClipFor": "{{name}}のサンプルを再生",
+      "stopClipFor": "{{name}}のサンプルを停止",
+      "newPerson": "新しい人",
+      "choosePerson": "人を選ぶ",
+      "personFor": "{{name}}に当てはまる人",
+      "noPersonMatch": "その名前の人はいません",
+      "whichOne": "{{name}}はどちらですか?",
+      "otherFor": "{{name}}は別の人",
+      "someoneElse": "別の人",
+      "closeNote": "この2人はよく似ています。近いと思うほうを選んでください。",
+      "newVoice": "新しい声",
+      "nameFor": "{{name}}の名前",
+      "namePlaceholder": "名前",
+      "sameQuestionLabel": "すでに知っている人ですか?",
+      "sameName": "「{{name}}」はすでにいます。同じ人ですか?",
+      "sameNameMany": "「{{name}}」という人がすでに複数います。どの人ですか?",
+      "samePerson": "同じ人",
+      "differentPerson": "別の人",
+      "you": "自分",
+      "youNote": "あなた自身の声です。",
+      "noVoice": "この声を認識するには、クリアな音声が足りません。",
+      "sameVoice": "{{a}}と{{b}}は同じ人の声のようです。",
+      "mergeInto": "{{name}}にまとめる",
+      "merged": "{{name}}にまとめました。保存すると発言がそこへ移ります。",
+      "undoMerge": "まとめを取り消す",
+      "confirmed": "確認済み({{count}})",
+      "skip": "スキップ",
+      "save": "名前を保存",
+      "selected": "選択中: {{count}}",
+      "nothingToSave": "保存する項目が選ばれていません。",
+      "answerFirst": "先に、すでにいる人についての質問に答えてください。",
+      "saved": "名前を保存しました。",
+      "undo": "元に戻す",
+      "saveFailed": "名前を保存できませんでした。{{reason}}",
+      "loading": "結果を読み込んでいます",
+      "loadFailed": "結果を読み込めませんでした。"
+    }
+  }
+}

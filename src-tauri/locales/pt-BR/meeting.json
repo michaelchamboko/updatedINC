@@ -1,0 +1,407 @@
+{
+  "container": {
+    "loading": "Carregando dados da reunião…",
+    "notFound": "Reunião não encontrada",
+    "demoNotFound": "Reunião de demonstração não encontrada",
+    "loadFailed": "Falha ao carregar a reunião",
+    "goBack": "Voltar",
+    "removedByCleanup": "Esta reunião foi removida pela limpeza que você definiu nas Configurações",
+    "speakerSaveFailed": "Não foi possível salvar o nome do falante",
+    "noTranscriptToAsk": "Esta reunião não tem transcrição para consultar",
+    "regenerate": {
+      "title": "Gerar o resumo de novo?",
+      "body": "Você mudou para \"{{label}}\". O resumo foi escrito a partir da transcrição que você tinha antes.",
+      "confirm": "Gerar resumo de novo",
+      "cancel": "Agora não"
+    },
+    "privateAsk": {
+      "cancel": "Cancelar",
+      "ai": {
+        "title": "Enviar esta reunião privada à IA?",
+        "body": "Esta reunião está fora da IA. Se continuar, o texto dela será enviado a {{service}}, só desta vez. A reunião continua privada.",
+        "confirm": "Enviar só desta vez"
+      },
+      "translate": {
+        "title": "Traduzir esta reunião privada?",
+        "body": "Esta reunião está fora da IA. Se continuar, o texto dela será enviado a {{service}} para ser traduzido. A reunião continua privada.",
+        "confirm": "Traduzir"
+      },
+      "speech": {
+        "title": "Enviar esta gravação privada a um serviço na nuvem?",
+        "body": "Esta reunião está fora da IA. Se continuar, a gravação dela será enviada a {{service}} para virar texto. A reunião continua privada.",
+        "confirm": "Enviar e transcrever"
+      },
+      "export": {
+        "title": "Salvar esta reunião privada onde a IA pode ler?",
+        "body": "Esta reunião está fora da IA, mas você vai salvá-la na pasta da biblioteca \"{{service}}\", que seus chats de IA leem. Tudo o que estiver no arquivo pode ser enviado a um modelo de IA.",
+        "confirm": "Salvar aqui"
+      }
+    }
+  },
+  "units": {
+    "ms": "{{ms}} ms",
+    "perMinute": "{{value}}/min"
+  },
+  "header": {
+    "back": "Voltar",
+    "saveTitle": "Salvar título",
+    "cancelEditing": "Cancelar edição",
+    "segments_one": "{{count}} segmento",
+    "segments_many": "{{count}} de segmentos",
+    "segments_other": "{{count}} segmentos",
+    "inProgress": "Em andamento",
+    "keep": "Manter",
+    "kept": "Mantida",
+    "keepFailed": "Não foi possível manter esta reunião. Tente novamente.",
+    "unpinFailed": "Não foi possível desafixar esta reunião. Tente novamente.",
+    "stats": {
+      "duration": "Duração",
+      "words": "Palavras",
+      "pace": "Ritmo",
+      "you": "Você",
+      "them": "Outros",
+      "ai": "IA",
+      "latency": "Latência"
+    },
+    "aiPrivate": "Manter fora da IA",
+    "aiPrivateHelp": "Nunca é enviada à IA por conta própria. Se você iniciar algo que precise de IA, o NexQ pergunta antes. Isso inclui perguntar sobre a reunião, o resumo, as tarefas, as sugestões de marcadores e de memória, atualizar as notas, e traduzi-la ou transcrever a gravação com um serviço na nuvem. O NexQ também pergunta antes de salvá-la em uma pasta da biblioteca que seus chats de IA leem. Os chats do espaço de trabalho, os resumos automáticos, as sugestões de memória automáticas e outros aplicativos de IA nunca a usam. Você ainda pode pesquisá-la neste PC.",
+    "aiPrivateFailed": "Não foi possível alterar \"Manter fora da IA\": {{error}}",
+    "aiPrivateLiveTip": "Você pode manter uma reunião fora da IA depois que ela terminar."
+  },
+  "tabs": {
+    "sections": "Seções da reunião",
+    "transcript": "Transcrição",
+    "summary": "Resumo",
+    "notes": "Notas",
+    "ask": "Perguntar",
+    "aiLog": "Log de IA",
+    "speakers": "Falantes",
+    "actions": "Tarefas",
+    "bookmarks": "Marcadores",
+    "aiActions": "Ações de IA",
+    "ai": "IA",
+    "menu": {
+      "writingSummary": "Escrevendo o resumo",
+      "regenerateSummary": "Gerar resumo de novo",
+      "generateSummary": "Gerar resumo",
+      "findingActions": "Procurando tarefas",
+      "extractActions": "Extrair tarefas",
+      "findingBookmarks": "Procurando marcadores",
+      "suggestBookmarks": "Sugerir marcadores",
+      "help": {
+        "summary": "Escreve o resumo desta reunião com o seu modelo de IA. A transcrição é enviada a esse modelo.",
+        "actions": "Encontra as tarefas desta reunião com o seu modelo de IA. A transcrição é enviada a esse modelo.",
+        "bookmarks": "Sugere marcadores para os momentos-chave desta reunião com o seu modelo de IA. A transcrição é enviada a esse modelo."
+      }
+    }
+  },
+  "actionRow": {
+    "label": "Ações da reunião",
+    "groups": {
+      "ai": "IA",
+      "organize": "Organizar",
+      "share": "Compartilhar"
+    },
+    "workspace": "Espaço de trabalho",
+    "sections": {
+      "transcript": "A partir da transcrição",
+      "people": "Memória e pessoas"
+    },
+    "suggestMemoryLive": "A memória é sugerida depois que a reunião termina.",
+    "suggestMemoryNoTranscript": "Esta reunião não tem transcrição para ler.",
+    "recognizeLive": "Disponível quando a reunião terminar."
+  },
+  "export": {
+    "button": "Exportar",
+    "meeting": "Exportar reunião",
+    "options": "Opções de exportação",
+    "exportAs": "Exportar como",
+    "formattedFor": "Formatado para {{scenario}}",
+    "formats": {
+      "markdown": {
+        "label": "Markdown",
+        "description": "Transcrição completa + resumo"
+      },
+      "srt": {
+        "label": "Legendas SRT",
+        "description": "Arquivo de legendas com marcação de tempo"
+      },
+      "vtt": {
+        "label": "Legendas WebVTT",
+        "description": "Legendas com marcação de tempo para players da web"
+      },
+      "json": {
+        "label": "JSON",
+        "description": "Exportação de dados estruturados"
+      }
+    },
+    "scenarioFormats": {
+      "studyNotes": "Notas de estudo",
+      "meetingMinutes": "Ata da reunião"
+    }
+  },
+  "summary": {
+    "generating": "Gerando resumo…",
+    "cancel": "Cancelar",
+    "aiGenerated": "Gerado por IA",
+    "copy": "Copiar",
+    "export": "Exportar",
+    "none": "Ainda sem resumo",
+    "noneHint": "O NexQ escreve um resumo a partir da transcrição com o seu modelo de IA",
+    "copied": "Copiado para a área de transferência",
+    "copyFailed": "Não foi possível copiar para a área de transferência",
+    "summarize": "Resumir",
+    "tryAgain": "Tentar novamente",
+    "autoFailed": "Não foi possível escrever o resumo: {{reason}}"
+  },
+  "notes": {
+    "title": "Notas",
+    "copyAsMarkdown": "Copiar como Markdown",
+    "copied": "Notas copiadas",
+    "saveAsFile": "Salvar como arquivo",
+    "fileName": "Notas de {{title}}",
+    "fileNameFallback": "reunião",
+    "markdownFilter": "Markdown",
+    "state": "Estado das notas",
+    "updating": "Atualizando",
+    "update": "Atualizar notas",
+    "keepGoing": "Continuar",
+    "notUpdated": "Não atualizado",
+    "failed": "Isso não funcionou",
+    "loading": "Carregando as notas",
+    "nothingTitle": "Nada a anotar",
+    "noneTitle": "Nenhuma nota para esta reunião",
+    "noneBody": "Ative as notas ao vivo na janela da reunião e elas serão salvas aqui, prontas para editar e exportar."
+  },
+  "ask": {
+    "placeholder": "Pergunte sobre esta reunião…",
+    "label": "Pergunte sobre esta reunião",
+    "stopAnswer": "Parar resposta",
+    "stop": "Parar",
+    "send": "Enviar pergunta",
+    "waitForTask": "Aguarde a tarefa de IA atual terminar",
+    "hint": "Enter para enviar · Shift+Enter para nova linha",
+    "emptyTitle": "Pergunte qualquer coisa sobre esta reunião",
+    "emptyBody": "As perguntas e respostas são salvas com a reunião.",
+    "suggestions": {
+      "decided": "O que foi decidido?",
+      "openQuestions": "Quais são as perguntas em aberto?",
+      "whoDoesWhat": "Quem concordou em fazer o quê?"
+    },
+    "loading": "Carregando a conversa…",
+    "loadError": "Não foi possível carregar as perguntas anteriores: {{error}}",
+    "loadingSources": "Carregando suas fontes…",
+    "thinking": "Pensando…",
+    "stopped": "Interrompido · não salvo",
+    "session": {
+      "starting": "Iniciando a sessão…",
+      "ready": "Pronto",
+      "error": "Sessão indisponível"
+    }
+  },
+  "aiLog": {
+    "none": "Nenhuma interação com a IA",
+    "askThisMeeting": "Perguntar sobre esta reunião"
+  },
+  "bookmarks": {
+    "none": "Ainda sem marcadores",
+    "noneHint": "Você pode adicionar marcadores na aba Transcrição",
+    "analyzing": "Analisando…",
+    "suggestAll": "Sugerir marcadores",
+    "suggest": "Sugerir",
+    "count_one": "{{count}} marcador",
+    "count_many": "{{count}} de marcadores",
+    "count_other": "{{count}} marcadores",
+    "aiSuggestions": "Sugestões da IA",
+    "acceptAll": "Aceitar todas",
+    "accept": "Aceitar sugestão",
+    "dismiss": "Dispensar sugestão",
+    "goTo": "Ir para este momento na transcrição",
+    "notePlaceholder": "Adicione uma nota…",
+    "clickToEdit": "Clique para editar a nota",
+    "noNote": "Sem nota. Clique para adicionar",
+    "editNote": "Editar nota",
+    "delete": "Excluir marcador",
+    "updateFailed": "Falha ao atualizar a nota do marcador",
+    "deleteFailed": "Falha ao excluir o marcador"
+  },
+  "actions": {
+    "doubleClickEdit": "Clique duas vezes para editar",
+    "seek": "Ir para este momento",
+    "edit": "Editar",
+    "delete": "Excluir",
+    "saveEdit": "Salvar edição",
+    "cancelEdit": "Cancelar edição",
+    "markIncomplete": "Marcar como pendente",
+    "markComplete": "Marcar como concluída",
+    "saveFailed": "Falha ao salvar a edição",
+    "deleteFailed": "Falha ao excluir",
+    "reorderFailed": "Falha ao reordenar",
+    "copiedToast": "Tarefas copiadas para a área de transferência",
+    "exportHeading": "# Tarefas: {{title}}",
+    "confirmReplace_one": "Isto vai substituir {{count}} tarefa existente. Continuar?",
+    "confirmReplace_many": "Isto vai substituir {{count}} de tarefas existentes. Continuar?",
+    "confirmReplace_other": "Isto vai substituir {{count}} tarefas existentes. Continuar?",
+    "replaceTitle": "Substituir as tarefas?",
+    "replaceConfirm": "Substituir",
+    "analyzing": "Analisando a transcrição…",
+    "extractingHint": "Extraindo tarefas, atribuições e acompanhamentos",
+    "cancel": "Cancelar",
+    "tryAgain": "Tentar novamente",
+    "completed": "{{done}} de {{total}} concluídas",
+    "copy": "Copiar",
+    "copyTip": "Copiar tarefas para a área de transferência",
+    "reextract": "Extrair de novo",
+    "reextractTip": "Extrair as tarefas de novo",
+    "emptyTitle": "Extrair tarefas",
+    "emptyBody": "A IA vai analisar a transcrição inteira para encontrar tarefas, atribuições e acompanhamentos",
+    "extractTip": {
+      "noTranscript": "Sem transcrição",
+      "configureLlm": "Configure o LLM",
+      "waitForAi": "Aguarde a IA",
+      "ready": "Extrair tarefas"
+    }
+  },
+  "translations": {
+    "title": "Traduções",
+    "coverage": "{{done}} / {{total}}",
+    "inline": "Em linha",
+    "hover": "Ao passar o mouse",
+    "retranslate": "Traduzir de novo {{n}} divergentes",
+    "hide": "Ocultar traduções",
+    "show": "Mostrar traduções"
+  },
+  "help": {
+    "export": "Salva esta reunião como um arquivo Markdown, de legendas ou JSON.",
+    "generateSummary": "Escreve um resumo desta reunião com o seu modelo de IA.",
+    "aiActions": "Escreve um resumo, encontra tarefas ou sugere marcadores a partir da transcrição. Sugere o que lembrar, reconhece as pessoas que falaram ou escolhe o modelo de memória.",
+    "ask": "Envia sua pergunta sobre esta reunião ao seu modelo de IA. A resposta é salva com a reunião.",
+    "stop": "Interrompe a resposta. O que foi escrito até agora não é salvo.",
+    "bookmarkSuggest": "Pede ao seu modelo de IA que escolha os momentos que valem um marcador. Você decide quais manter.",
+    "bookmarkAccept": "Adiciona este momento aos seus marcadores.",
+    "bookmarkDismiss": "Remove esta sugestão. Nada é adicionado.",
+    "bookmarkDelete": "Remove este marcador. A linha da transcrição permanece.",
+    "tryAgainSummary": "Escreve o resumo de novo a partir da transcrição. Nada é tentado de novo sozinho."
+  },
+  "speakersTab": {
+    "saveName": "Salvar nome",
+    "cancel": "Cancelar",
+    "rename": "Renomear {{name}}",
+    "originally": "Originalmente {{id}}",
+    "talkTime": "{{time}} de fala",
+    "segments_one": "{{formatted}} segmento",
+    "segments_many": "{{formatted}} de segmentos",
+    "segments_other": "{{formatted}} segmentos",
+    "words_one": "{{formatted}} palavra",
+    "words_many": "{{formatted}} de palavras",
+    "words_other": "{{formatted}} palavras",
+    "microphone": "Microfone",
+    "systemAudio": "Áudio do sistema",
+    "emptyTitle": "Nenhum dado de falantes",
+    "emptyBody": "Os dados de falantes aparecem depois de reuniões com diarização",
+    "header_one": "{{count}} falante",
+    "header_many": "{{count}} de falantes",
+    "header_other": "{{count}} falantes",
+    "people": {
+      "recognized": "Nomeado por uma voz que o NexQ memorizou. Renomeie se estiver errado.",
+      "same": "É o mesmo {{name}} de {{meeting}}?",
+      "sameBefore": "É o mesmo {{name}} de antes?",
+      "candidateHelp": "Vincular este falante a {{name}}. A voz ajudará a nomeá-lo na próxima vez.",
+      "candidateMeta": "{{meeting}}, {{date}}",
+      "newPerson": "Nova pessoa",
+      "newPersonHelp": "É outro {{name}}. Uma nova pessoa é adicionada.",
+      "which": "Qual {{name}}?",
+      "chooseInTab": "Várias pessoas se chamam {{name}}. Escolha qual na aba Falantes.",
+      "openSpeakers": "Abrir Falantes",
+      "dismiss": "Cancelar a renomeação",
+      "remember": "Lembrar a voz de {{name}}?",
+      "rememberHelp": "Salva neste PC uma breve assinatura de voz de {{name}}, para que outras reuniões a nomeiem. Ela nunca é enviada a lugar nenhum.",
+      "rememberYes": "Lembrar",
+      "update": "Atualizar a voz de {{name}} com esta reunião?",
+      "updateHelp": "Adiciona a voz desta reunião ao que o NexQ sabe sobre {{name}}. Até 8 vozes são mantidas por pessoa.",
+      "updateYes": "Atualizar",
+      "notNow": "Agora não",
+      "notNowHelp": "Mantém o nome e não aprende nada.",
+      "noPrint": "O NexQ ainda não tem a voz deste falante nesta reunião.",
+      "findVoice": "Encontrar esta voz",
+      "findVoiceHelp": "Ouve a gravação neste PC e calcula as vozes desta reunião. Nada sai deste PC.",
+      "finding": "Procurando esta voz",
+      "notFound": "O NexQ não encontrou esta voz na gravação."
+    }
+  },
+  "recognize": {
+    "title": "Reconhecer pessoas",
+    "action": "Reconhecer pessoas",
+    "help": "Compara cada voz desta reunião com as pessoas que você nomeou. Roda neste PC com um modelo de voz local e nada é enviado para lugar nenhum. Se a reunião ainda não tem falantes, o NexQ distingue as vozes primeiro. Você confere quem é quem antes de qualquer coisa ser salva.",
+    "offReason": "Ative \"Reconhecer pessoas que nomeei\" em Configurações para usar isto.",
+    "openSettings": "Abrir Configurações",
+    "openSettingsTip": "Abre Configurações, onde você pode ativar \"Reconhecer pessoas que nomeei\".",
+    "working": "Reconhecendo pessoas",
+    "stopped": "O reconhecimento de pessoas parou",
+    "counts_one": "{{count}} falante, {{named}} com nome",
+    "counts_many": "{{count}} de falantes, {{named}} com nome",
+    "counts_other": "{{count}} falantes, {{named}} com nome",
+    "noSpeakers": "Ainda não há falantes",
+    "step": {
+      "separate": "Separando as vozes",
+      "read": "Lendo as vozes {{done}}/{{total}}",
+      "readPlain": "Lendo as vozes",
+      "match": "Comparando"
+    },
+    "progressLabel": "Progresso de Reconhecer pessoas",
+    "cancel": "Cancelar",
+    "cancelTip": "Para agora. Nada é salvo.",
+    "retry": "Tentar de novo",
+    "remove": "Remover",
+    "reviewResults": "Revisar resultados",
+    "review": {
+      "title": "Quem falou nesta reunião?",
+      "description": "O NexQ comparou cada voz com as pessoas que você nomeou. Nada muda até você tocar em “Salvar nomes”.",
+      "empty": "Nenhuma voz foi encontrada nesta gravação.",
+      "counts": "Reconhecidas: {{recognized}} · Vozes novas: {{fresh}} · Para conferir: {{check}}",
+      "colSpeaker": "Falante",
+      "colWho": "Quem é?",
+      "apply": "Aplicar a mudança para {{name}}",
+      "playClip": "Toca um trecho curto desta voz.",
+      "stopClip": "Para o trecho.",
+      "noClip": "O NexQ não tem um trecho limpo desta voz.",
+      "noRecording": "Esta reunião não tem gravação para tocar.",
+      "playClipFor": "Tocar um trecho de {{name}}",
+      "stopClipFor": "Parar o trecho de {{name}}",
+      "newPerson": "Nova pessoa",
+      "choosePerson": "Escolher uma pessoa",
+      "personFor": "Pessoa para {{name}}",
+      "noPersonMatch": "Ninguém com esse nome",
+      "whichOne": "Quem é {{name}}?",
+      "otherFor": "Outra pessoa para {{name}}",
+      "someoneElse": "Outra pessoa",
+      "closeNote": "Estas duas vozes são parecidas. Escolha a que você acha que é.",
+      "newVoice": "Voz nova",
+      "nameFor": "Nome para {{name}}",
+      "namePlaceholder": "Nome",
+      "sameQuestionLabel": "É uma pessoa que você já conhece?",
+      "sameName": "Já existe {{name}}. É a mesma pessoa?",
+      "sameNameMany": "Já há várias pessoas chamadas {{name}}. Qual delas?",
+      "samePerson": "A mesma pessoa",
+      "differentPerson": "Outra pessoa",
+      "you": "Você",
+      "youNote": "Sua própria voz.",
+      "noVoice": "Há pouca fala limpa para reconhecer esta voz.",
+      "sameVoice": "{{a}} e {{b}} parecem a mesma pessoa.",
+      "mergeInto": "Juntar com {{name}}",
+      "merged": "Juntado com {{name}}. As falas dele vão para lá ao salvar.",
+      "undoMerge": "Desfazer junção",
+      "confirmed": "Já confirmados ({{count}})",
+      "skip": "Pular",
+      "save": "Salvar nomes",
+      "selected": "Selecionados: {{count}}",
+      "nothingToSave": "Nada está selecionado para salvar.",
+      "answerFirst": "Responda primeiro à pergunta sobre a pessoa que já existe.",
+      "saved": "Nomes salvos.",
+      "undo": "Desfazer",
+      "saveFailed": "Não foi possível salvar os nomes. {{reason}}",
+      "loading": "Lendo os resultados",
+      "loadFailed": "Não foi possível ler os resultados."
+    }
+  }
+}
