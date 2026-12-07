@@ -66,3 +66,6 @@ npm-debug.log*
 yarn.lock
 pnpm-lock.yaml
 bun.lockb
+
+ui/.venv/
+ui/*.egg-info/
