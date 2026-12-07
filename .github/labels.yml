@@ -13,7 +13,7 @@
 #     done
 #
 # Labels referenced elsewhere: issue forms use bug, enhancement, documentation, needs-triage;
-# dependabot.yml uses dependencies, javascript, rust, github-actions, area: website;
+# dependabot.yml uses dependencies, javascript, rust, github-actions;
 # labeler.yml applies the area: and platform: labels to pull requests by changed path.
 
 # ── Type ──────────────────────────────────────────────────────────────────────
@@ -132,9 +132,6 @@
 - name: "area: build"
   color: "c5def5"
   description: Build system, CI and release pipeline
-- name: "area: website"
-  color: "c5def5"
-  description: Project website (website/)
 
 # ── Dependencies (used by Dependabot) ─────────────────────────────────────────
 - name: dependencies

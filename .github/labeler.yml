@@ -85,11 +85,6 @@
           - src-tauri/tauri*.json
           - "*.sh"
 
-"area: website":
-  - changed-files:
-      - any-glob-to-any-file:
-          - website/**
-
 "platform: macos":
   - changed-files:
       - any-glob-to-any-file:

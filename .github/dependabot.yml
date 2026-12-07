@@ -5,25 +5,6 @@
 version: 2
 
 updates:
-  # Project website (Astro)
-  - package-ecosystem: npm
-    directory: /website
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 2
-    commit-message:
-      prefix: chore
-      include: scope
-    labels: ["dependencies", "javascript", "area: website"]
-    ignore:
-      # @astrojs/check supports TypeScript 5-6 only.
-      - dependency-name: typescript
-        update-types: ["version-update:semver-major"]
-    groups:
-      website-minor-patch:
-        update-types: ["minor", "patch"]
-
   # Rust backend
   - package-ecosystem: cargo
     directory: /src-tauri
