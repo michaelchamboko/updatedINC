@@ -40,9 +40,8 @@ use tokio::sync::oneshot;
 /// The scope generation of the AI run service for (meeting, is_brief).
 pub type GenerationSeam = Arc<dyn Fn(&str, bool) -> u64 + Send + Sync>;
 
-pub trait Emitter: Send + Sync {
-    fn emit(&self, event: &str, payload: Value);
-}
+/// Publishes app events. See [`crate::events::EventEmit`].
+pub use crate::events::EventEmit as Emitter;
 
 /// Drops what an actor says about a meeting that is being deleted, even in the
 /// moment before the actor has seen its own discard.

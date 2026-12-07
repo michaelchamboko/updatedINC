@@ -261,7 +261,7 @@ impl OllamaEmbedder {
     pub async fn pull_model(
         base_url: &str,
         model: &str,
-        app_handle: AppHandle,
+        bus: crate::events::EventSink,
     ) -> Result<(), UserError> {
         let url = format!("{}/api/pull", base_url.trim_end_matches('/'));
         let client = crate::net::client();
@@ -309,7 +309,7 @@ impl OllamaEmbedder {
                 }
 
                 if let Ok(progress) = serde_json::from_str::<PullProgress>(line) {
-                    let _ = app_handle.emit("ollama_pull_progress", &progress);
+                    crate::events::emit_payload(bus.as_ref(), "ollama_pull_progress", &progress);
                 }
             }
         }
@@ -318,7 +318,7 @@ impl OllamaEmbedder {
         let remaining = line_buffer.trim();
         if !remaining.is_empty() {
             if let Ok(progress) = serde_json::from_str::<PullProgress>(remaining) {
-                let _ = app_handle.emit("ollama_pull_progress", &progress);
+                crate::events::emit_payload(bus.as_ref(), "ollama_pull_progress", &progress);
             }
         }
 

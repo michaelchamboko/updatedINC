@@ -173,15 +173,15 @@ fn route_token(params: &GenerationParams, token: &str, sink: Option<&TokenSink>)
 }
 
 /// Delivers one streamed token: to the sink, and as `llm_stream_token` unless the stream is silent.
-pub fn emit_token(app: &AppHandle, params: &GenerationParams, token: &str, sink: Option<&TokenSink>) {
+pub fn emit_token(bus: &dyn crate::events::EventEmit, params: &GenerationParams, token: &str, sink: Option<&TokenSink>) {
     if route_token(params, token, sink) == Route::Global {
-        let _ = app.emit(
+        crate::events::emit_payload(
+            bus,
             "llm_stream_token",
             StreamTokenPayload {
                 token: token.to_string(),
                 request_id: params.request_id.clone(),
-            },
-        );
+            });
     }
 }
 
@@ -190,24 +190,25 @@ pub const STREAM_ACTIVITY_EVENT: &str = "llm_stream_activity";
 
 /// Emits `llm_stream_activity`: a line about the sources an answer is using
 /// (nothing for silent streams).
-pub fn emit_activity(app: &AppHandle, params: &GenerationParams, activity: crate::sources::activity::SourceActivity) {
+pub fn emit_activity(bus: &dyn crate::events::EventEmit, params: &GenerationParams, activity: crate::sources::activity::SourceActivity) {
     if params.silent {
         return;
     }
-    let _ = app.emit(
+    crate::events::emit_payload(
+        bus,
         STREAM_ACTIVITY_EVENT,
         StreamActivityPayload { request_id: params.request_id.clone(), activity },
     );
 }
 
 /// Emits `llm_stream_end` for this request (nothing for silent streams).
-pub fn emit_end(app: &AppHandle, params: &GenerationParams, total_tokens: u64, latency_ms: u64) {
-    emit_end_with_usage(app, params, total_tokens, latency_ms, None);
+pub fn emit_end(bus: &dyn crate::events::EventEmit, params: &GenerationParams, total_tokens: u64, latency_ms: u64) {
+    emit_end_with_usage(bus, params, total_tokens, latency_ms, None);
 }
 
 /// [`emit_end`] carrying the request's actual token usage.
 pub fn emit_end_with_usage(
-    app: &AppHandle,
+    bus: &dyn crate::events::EventEmit,
     params: &GenerationParams,
     total_tokens: u64,
     latency_ms: u64,
@@ -216,7 +217,8 @@ pub fn emit_end_with_usage(
     if params.silent {
         return;
     }
-    let _ = app.emit(
+    crate::events::emit_payload(
+        bus,
         "llm_stream_end",
         StreamEndPayload {
             total_tokens,
@@ -224,15 +226,14 @@ pub fn emit_end_with_usage(
             request_id: params.request_id.clone(),
             cancelled: false,
             usage,
-        },
-    );
+        });
 }
 
 /// [`emit_end`] for a provider that reports real prompt/completion counts in
 /// `stats`: the end also carries them as usage.
-pub fn emit_end_with_stats(app: &AppHandle, params: &GenerationParams, stats: &CompletionStats) {
+pub fn emit_end_with_stats(bus: &dyn crate::events::EventEmit, params: &GenerationParams, stats: &CompletionStats) {
     emit_end_with_usage(
-        app,
+        bus,
         params,
         stats.total_tokens,
         stats.latency_ms,
@@ -242,46 +243,46 @@ pub fn emit_end_with_stats(app: &AppHandle, params: &GenerationParams, stats: &C
 
 /// Emits `llm_stream_thinking` for this request (nothing for silent
 /// streams): the model is thinking before its first words. Once per request.
-pub fn emit_thinking(app: &AppHandle, params: &GenerationParams) {
+pub fn emit_thinking(bus: &dyn crate::events::EventEmit, params: &GenerationParams) {
     if params.silent {
         return;
     }
-    let _ = app.emit(
+    crate::events::emit_payload(
+        bus,
         "llm_stream_thinking",
         StreamThinkingPayload {
             request_id: params.request_id.clone(),
-        },
-    );
+        });
 }
 
 /// Emits `llm_stream_error` for this request (nothing for silent streams — the
 /// caller gets the error from the returned `Result`).
-pub fn emit_error(app: &AppHandle, params: &GenerationParams, message: &str) {
+pub fn emit_error(bus: &dyn crate::events::EventEmit, params: &GenerationParams, message: &str) {
     // A stopped stream already got its cancelled end event; no error on top of it.
     if params.silent || is_cancelled(params) {
         return;
     }
-    let _ = app.emit(
+    crate::events::emit_payload(
+        bus,
         "llm_stream_error",
         StreamErrorPayload {
             message: message.to_string(),
             request_id: params.request_id.clone(),
-        },
-    );
+        });
 }
 
 /// Emits `llm_stream_sources` for this request (nothing for silent streams).
-pub fn emit_sources(app: &AppHandle, params: &GenerationParams, sources: Vec<StreamSource>) {
+pub fn emit_sources(bus: &dyn crate::events::EventEmit, params: &GenerationParams, sources: Vec<StreamSource>) {
     if params.silent {
         return;
     }
-    let _ = app.emit(
+    crate::events::emit_payload(
+        bus,
         "llm_stream_sources",
         StreamSourcesPayload {
             sources,
             request_id: params.request_id.clone(),
-        },
-    );
+        });
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

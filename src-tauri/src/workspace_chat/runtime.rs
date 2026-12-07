@@ -70,7 +70,7 @@ pub fn build_deps(app: &AppHandle, state: &AppState) -> Result<Arc<ChatDeps>, Us
         secret: Arc::new(crate::commands::sources_commands::saved_secret),
         meeting_active: Arc::new(move || flag.load(Ordering::SeqCst)),
         emit: Arc::new(move |event, payload| {
-            let _ = app2.emit(event, payload);
+            crate::events::emit_payload(&app2, event, payload);
         }),
         transcripts: crate::llm::cli_agent::transcripts::global(),
         tools,
@@ -106,7 +106,8 @@ pub fn ensure_indexer(app: &AppHandle, state: &AppState) -> Result<(), UserError
         Arc::new(move || flag.load(Ordering::SeqCst)),
         Arc::new(move |p, ws| {
             let workspace_id = ws.or_else(|| hub2.open_workspace()).unwrap_or_else(|| crate::workspace::GENERAL_ID.to_string());
-            let _ = app2.emit(
+            crate::events::emit_payload(
+                &app2,
                 "workspace_index_progress",
                 super::types::IndexProgressEvent {
                     workspace_id,

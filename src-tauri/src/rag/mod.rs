@@ -118,7 +118,7 @@ impl RagManager {
         file_id: &str,
         text: &str,
         file_name: &str,
-        app_handle: &AppHandle,
+        bus: &dyn crate::events::EventEmit,
         config: &RagConfig,
         embedder_url: &str,
     ) -> Result<usize, UserError> {
@@ -138,7 +138,7 @@ impl RagManager {
 
         let total_chunks = chunks.len();
 
-        let _ = app_handle.emit(
+        crate::events::emit_payload(bus, 
             "rag_index_progress",
             &IndexProgress {
                 file_id: file_id.to_string(),
@@ -189,7 +189,7 @@ impl RagManager {
 
             chunks_embedded += batch.len();
 
-            let _ = app_handle.emit(
+            crate::events::emit_payload(bus, 
                 "rag_index_progress",
                 &IndexProgress {
                     file_id: file_id.to_string(),
@@ -213,7 +213,7 @@ impl RagManager {
                 .map_err(UserError::db_write)?;
         }
 
-        let _ = app_handle.emit(
+        crate::events::emit_payload(bus, 
             "rag_index_progress",
             &IndexProgress {
                 file_id: file_id.to_string(),

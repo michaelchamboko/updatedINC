@@ -75,15 +75,15 @@ pub fn status_json(provider: &str, party: &str, status: &str, error: &UserError)
 
 /// Emit an STT debug event to the frontend and log it.
 /// Use this for pipeline diagnostics that should appear in the DevLog panel.
-pub fn emit_stt_debug(app_handle: &tauri::AppHandle, level: &str, source: &str, message: &str) {
-    emit_stt_debug_ex(app_handle, level, source, message, None);
+pub fn emit_stt_debug(bus: &dyn crate::events::EventEmit, level: &str, source: &str, message: &str) {
+    emit_stt_debug_ex(bus, level, source, message, None);
 }
 
 /// Emit an STT debug event with optional replace_key for update-in-place entries.
 /// When `replace_key` is Some, the frontend will update the last entry with that key
 /// instead of appending a new log line. Use this for periodic stats that would spam the log.
 pub fn emit_stt_debug_ex(
-    app_handle: &tauri::AppHandle,
+    bus: &dyn crate::events::EventEmit,
     level: &str,
     source: &str,
     message: &str,
@@ -106,7 +106,7 @@ pub fn emit_stt_debug_ex(
     if let Some(key) = replace_key {
         payload["replace_key"] = serde_json::json!(key);
     }
-    let _ = tauri::Emitter::emit(app_handle, "stt_debug", &payload);
+    crate::events::emit_payload(bus, "stt_debug", &payload);
 }
 
 /// IPC event payload for transcript updates.
@@ -175,8 +175,8 @@ pub struct STTRouter {
     pub(crate) cartesia_api_key: Option<String>,
     /// Counter for generating unique segment IDs
     segment_counter: u64,
-    /// Reference to the Tauri app handle for emitting events
-    app_handle: Option<AppHandle>,
+    /// Event bus for publishing STT events (Facade / Tauri).
+    events: Option<crate::events::EventSink>,
 }
 
 impl Default for STTRouter {
@@ -205,13 +205,18 @@ impl STTRouter {
             groq_config: groq_whisper::GroqConfig::default(),
             cartesia_api_key: None,
             segment_counter: 0,
-            app_handle: None,
+            events: None,
         }
     }
 
-    /// Set the Tauri AppHandle for emitting IPC events.
+    /// Set the event bus used to publish STT events.
     pub fn set_app_handle(&mut self, handle: AppHandle) {
-        self.app_handle = Some(handle);
+        self.events = Some(std::sync::Arc::new(crate::events::TauriEvents(handle)));
+    }
+
+    /// Set any event bus (tests, Facade).
+    pub fn set_events(&mut self, bus: crate::events::EventSink) {
+        self.events = Some(bus);
     }
 
     /// Set the active STT provider type.
@@ -346,7 +351,7 @@ impl STTRouter {
 
         // Spawn the result processing task that emits IPC events
         // TranscriptResults from the provider are forwarded as Tauri events
-        let app_handle = self.app_handle.clone();
+        let events = self.events.clone();
         let segment_counter_start = self.segment_counter;
         tokio::spawn(async move {
             let mut counter = segment_counter_start;
@@ -380,16 +385,14 @@ impl STTRouter {
 
                 let payload = TranscriptEventPayload { segment };
 
-                if let Some(ref handle) = app_handle {
+                if let Some(bus) = events.as_deref() {
                     let event_name = if result.is_final {
                         "transcript_final"
                     } else {
                         "transcript_update"
                     };
 
-                    if let Err(e) = handle.emit(event_name, &payload) {
-                        log::error!("STTRouter: Failed to emit {}: {}", event_name, e);
-                    }
+                    crate::events::emit_payload(bus, event_name, &payload);
                 }
             }
 

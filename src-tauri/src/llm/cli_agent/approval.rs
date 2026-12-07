@@ -681,7 +681,7 @@ impl WorkspaceApprovals {
         use tauri::Emitter;
         self.set_emitter(Arc::new(move |notice| {
             let (event, payload) = notice_payload(&notice);
-            let _ = app.emit(event, payload);
+            crate::events::emit_payload(&app, event, payload);
         }));
     }
 

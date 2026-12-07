@@ -51,7 +51,7 @@ pub async fn download_file(
         } else {
             0.0
         };
-        let _ = app_handle.emit(
+        crate::events::emit_payload(&app_handle, 
             "model_download_progress",
             &DownloadProgress {
                 engine: engine.to_string(),

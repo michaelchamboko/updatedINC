@@ -347,7 +347,7 @@ fn status(app: &AppHandle, party: &str, state: &str, message: Option<&str>) {
     if let Some(text) = message {
         crate::user_error::tag_event(&mut event, text);
     }
-    let _ = app.emit("stt_connection_status", event);
+    crate::events::emit_payload(&app, "stt_connection_status", event);
 }
 
 /// After a retryable failure, decide whether to reconnect now. The first call

@@ -186,9 +186,9 @@ impl ModelManager {
                 };
                 // A download the person cancelled is not a failure to explain.
                 if e.is("model.downloadCancelled") {
-                    let _ = app_handle.emit("model_download_progress", &progress);
+                    crate::events::emit_payload(&app_handle, "model_download_progress", &progress);
                 } else {
-                    let _ = app_handle.emit("model_download_progress", &downloader::DownloadFailure { progress, error: e });
+                    crate::events::emit_payload(&app_handle, "model_download_progress", &downloader::DownloadFailure { progress, error: e });
                 }
                 return;
             }
@@ -196,7 +196,7 @@ impl ModelManager {
             // Post-download extraction for archive models
             if is_archive {
                 // Emit "extracting" status
-                let _ = app_handle.emit(
+                crate::events::emit_payload(&app_handle, 
                     "model_download_progress",
                     &downloader::DownloadProgress {
                         engine: engine_str.clone(),
@@ -234,7 +234,7 @@ impl ModelManager {
                         // Delete the archive file
                         let _ = tokio::fs::remove_file(&dest_path).await;
                         log::info!("Model extracted to: {}", dir.display());
-                        let _ = app_handle.emit(
+                        crate::events::emit_payload(&app_handle, 
                             "model_download_progress",
                             &downloader::DownloadProgress {
                                 engine: engine_str,
@@ -253,7 +253,7 @@ impl ModelManager {
                             model_id_str,
                             e
                         );
-                        let _ = app_handle.emit(
+                        crate::events::emit_payload(&app_handle, 
                             "model_download_progress",
                             &downloader::DownloadFailure {
                                 progress: downloader::DownloadProgress {
@@ -275,7 +275,7 @@ impl ModelManager {
                             model_id_str,
                             e
                         );
-                        let _ = app_handle.emit(
+                        crate::events::emit_payload(&app_handle, 
                             "model_download_progress",
                             &downloader::DownloadFailure {
                                 progress: downloader::DownloadProgress {
@@ -293,7 +293,7 @@ impl ModelManager {
                 }
             } else {
                 // Non-archive: download is the final step, emit complete
-                let _ = app_handle.emit(
+                crate::events::emit_payload(&app_handle, 
                     "model_download_progress",
                     &downloader::DownloadProgress {
                         engine: engine_str,
