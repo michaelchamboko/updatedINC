@@ -169,9 +169,7 @@ impl StatusReporter {
                     "message": serde_json::Value::Null,
                 }),
             };
-            if let Err(e) = tauri::Emitter::emit(handle, "stt_connection_status", &event) {
-                log::warn!("WhisperApiSTT: Failed to emit status event: {}", e);
-            }
+            crate::events::emit_payload(handle, "stt_connection_status", &event);
         }
     }
 

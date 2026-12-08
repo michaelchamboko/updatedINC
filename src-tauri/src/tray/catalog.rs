@@ -271,7 +271,7 @@ mod tests {
             assert!(KNOWN_LANGUAGES.contains(code), "{code} is not a known language");
         }
         // Every folder with a language.json is known, and nothing else is (but the pseudo language).
-        let locales = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src-tauri/locales");
+        let locales = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
         let mut folders: Vec<String> = std::fs::read_dir(locales)
             .unwrap()
             .filter_map(|e| e.ok())

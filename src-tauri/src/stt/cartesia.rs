@@ -408,18 +408,14 @@ impl CartesiaSTT {
     fn emit_error(&self, error: &UserError) {
         if let Some(ref handle) = self.app_handle {
             let event = ConnectionStatusEvent::with_error("cartesia", &self.party, "error", error);
-            if let Err(e) = tauri::Emitter::emit(handle, "stt_connection_status", &event) {
-                log::warn!("CartesiaSTT: Failed to emit status event: {}", e);
-            }
+            crate::events::emit_payload(handle, "stt_connection_status", &event);
         }
     }
 
     fn emit_status(&self, status: &str, message: Option<String>) {
         if let Some(ref handle) = self.app_handle {
             let event = ConnectionStatusEvent::new("cartesia", &self.party, status, message);
-            if let Err(e) = tauri::Emitter::emit(handle, "stt_connection_status", &event) {
-                log::warn!("CartesiaSTT: Failed to emit status event: {}", e);
-            }
+            crate::events::emit_payload(handle, "stt_connection_status", &event);
         }
     }
 
@@ -635,7 +631,7 @@ fn spawn_reader_task(
                             }
                             if let Some(ref handle) = app_handle {
                                 let event = ConnectionStatusEvent::new("cartesia", &party, "error", Some(format!("{}: {}", title, message)));
-                                let _ = tauri::Emitter::emit(handle, "stt_connection_status", &event);
+                                crate::events::emit_payload(handle, "stt_connection_status", &event);
                             }
                         }
                         _ => {}

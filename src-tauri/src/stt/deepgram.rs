@@ -488,9 +488,7 @@ impl DeepgramSTT {
     ) {
         if let Some(ref handle) = app_handle {
             let event = ConnectionStatusEvent::new("deepgram", party, status, message);
-            if let Err(e) = tauri::Emitter::emit(handle, "stt_connection_status", &event) {
-                log::warn!("DeepgramSTT: Failed to emit status event: {}", e);
-            }
+            crate::events::emit_payload(handle, "stt_connection_status", &event);
         }
     }
 
@@ -498,9 +496,7 @@ impl DeepgramSTT {
     fn emit_error(app_handle: &Option<tauri::AppHandle>, party: &str, error: &crate::user_error::UserError) {
         if let Some(ref handle) = app_handle {
             let event = ConnectionStatusEvent::with_error("deepgram", party, "error", error);
-            if let Err(e) = tauri::Emitter::emit(handle, "stt_connection_status", &event) {
-                log::warn!("DeepgramSTT: Failed to emit status event: {}", e);
-            }
+            crate::events::emit_payload(handle, "stt_connection_status", &event);
         }
     }
 
@@ -549,9 +545,7 @@ impl DeepgramSTT {
         }
         if let Some(handle) = app_handle {
             let event = VocabularyDroppedEvent { provider: "deepgram".to_string(), party: party.to_string() };
-            if let Err(e) = tauri::Emitter::emit(handle, VOCABULARY_DROPPED_EVENT, &event) {
-                log::warn!("DeepgramSTT: Failed to emit vocabulary event: {}", e);
-            }
+            crate::events::emit_payload(handle, VOCABULARY_DROPPED_EVENT, &event);
         }
     }
 
@@ -742,7 +736,7 @@ impl DeepgramSTT {
                                                 "speaker_id": spk,
                                                 "meeting_id": "",
                                             });
-                                            let _ = tauri::Emitter::emit(handle, "speaker_detected", &payload);
+                                            crate::events::emit_payload(handle, "speaker_detected", &payload);
                                             log::info!("DeepgramSTT: New speaker detected via diarization: {}", spk);
                                         }
                                     }

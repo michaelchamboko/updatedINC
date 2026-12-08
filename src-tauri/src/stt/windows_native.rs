@@ -115,7 +115,7 @@ impl WindowsNativeSTT {
             if let Some(text) = message.as_deref() {
                 crate::user_error::tag_event(&mut event, text);
             }
-            let _ = tauri::Emitter::emit(handle, "stt_connection_status", &event);
+            crate::events::emit_payload(handle, "stt_connection_status", &event);
         }
     }
 
@@ -321,7 +321,7 @@ fn emit_thread_status(app_handle: &Option<tauri::AppHandle>, party: &str, status
         if let Some(text) = message.as_deref() {
             crate::user_error::tag_event(&mut event, text);
         }
-        let _ = tauri::Emitter::emit(handle, "stt_connection_status", &event);
+        crate::events::emit_payload(handle, "stt_connection_status", &event);
         // Also emit to DevLog for diagnostics
         let level = match status {
             "error" => "error",
@@ -339,7 +339,7 @@ fn emit_thread_status(app_handle: &Option<tauri::AppHandle>, party: &str, status
 fn emit_thread_error(app_handle: &Option<tauri::AppHandle>, party: &str, error: &crate::user_error::UserError) {
     if let Some(ref handle) = app_handle {
         let event = super::status_json("windows_native", party, "error", error);
-        let _ = tauri::Emitter::emit(handle, "stt_connection_status", &event);
+        crate::events::emit_payload(handle, "stt_connection_status", &event);
         super::emit_stt_debug(handle, "error", "win-stt", &error.message);
     }
 }
