@@ -225,6 +225,54 @@ pub struct LiveMeeting {
     pub start_ms: i64,
 }
 
+/// Lifecycle of a Facade Meeting session record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MeetingStatus {
+    Active,
+    Ended,
+}
+
+/// A Meeting session record: one capture session from `start_meeting` to
+/// `stop_meeting`. A real record (not just a bool): id, timestamps, workspace
+/// binding slot, and status.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeetingSession {
+    pub id: String,
+    pub title: String,
+    /// Workspace binding slot; `None` when the meeting is not bound to a Workspace.
+    pub workspace_id: Option<String>,
+    /// RFC3339 start time (the Facade wire shape uses this).
+    pub start_time: String,
+    /// RFC3339 end time once the session is finalized.
+    pub end_time: Option<String>,
+    pub status: MeetingStatus,
+}
+
+impl MeetingSession {
+    /// A new active session with the given id and RFC3339 start time.
+    pub fn start(
+        id: impl Into<String>,
+        title: impl Into<String>,
+        workspace_id: Option<String>,
+        start_time: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            workspace_id,
+            start_time: start_time.into(),
+            end_time: None,
+            status: MeetingStatus::Active,
+        }
+    }
+
+    /// Finalize the session with an RFC3339 end time.
+    pub fn finalize(&mut self, end_time: impl Into<String>) {
+        self.end_time = Some(end_time.into());
+        self.status = MeetingStatus::Ended;
+    }
+}
+
 impl Default for AppState {
     fn default() -> Self {
         Self::new()

@@ -32,9 +32,64 @@ def test_request_response_round_trip(fake_sidecar: FakeSidecar) -> None:
 def test_failed_response_raises_facade_error(fake_sidecar: FakeSidecar) -> None:
     with FacadeClient(fake_sidecar.port) as client:
         with pytest.raises(FacadeError) as excinfo:
-            client.request("start_meeting")
+            client.request("not_a_verb")
         assert excinfo.value.code == "unknown_verb"
-        assert excinfo.value.message == "unknown verb: start_meeting"
+        assert excinfo.value.message == "unknown verb: not_a_verb"
+
+
+def test_start_stop_and_status_drive_a_meeting_session(
+    fake_sidecar: FakeSidecar,
+) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        idle = client.meeting_status()
+        assert idle["state"] == "idle"
+        assert idle["meeting_id"] is None
+
+        started = client.start_meeting(title="Weekly sync", workspace_id="w1")
+        assert started["title"] == "Weekly sync"
+        assert started["workspace_id"] == "w1"
+        assert started["meeting_id"]
+        assert started["start_time"]
+
+        active = client.meeting_status()
+        assert active["state"] == "active"
+        assert active["meeting_id"] == started["meeting_id"]
+
+        stopped = client.stop_meeting(started["meeting_id"])
+        assert stopped["meeting_id"] == started["meeting_id"]
+        assert stopped["end_time"]
+
+        assert client.meeting_status()["state"] == "idle"
+
+
+def test_start_meeting_while_active_fails(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        client.start_meeting(title="First")
+        with pytest.raises(FacadeError) as excinfo:
+            client.start_meeting(title="Second")
+        assert excinfo.value.code == "meeting_already_active"
+
+
+def test_stop_meeting_without_active_fails(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        with pytest.raises(FacadeError) as excinfo:
+            client.stop_meeting("m1")
+        assert excinfo.value.code == "no_active_meeting"
+
+
+def test_meeting_status_matches_protocol_goldens(fake_sidecar: FakeSidecar) -> None:
+    from tests.test_facade_protocol import load_golden
+
+    with FacadeClient(fake_sidecar.port) as client:
+        idle = client.meeting_status()
+        golden_idle = load_golden("facade_response_meeting_status_idle")["result"]
+        assert idle == golden_idle
+
+        started = client.start_meeting(title="Weekly sync", workspace_id="w1")
+        active = client.meeting_status()
+        golden_active = load_golden("facade_response_meeting_status_active")["result"]
+        assert active["state"] == golden_active["state"]
+        assert active["meeting_id"] == started["meeting_id"]
 
 
 def test_handshake_rejects_an_unsupported_protocol(fake_sidecar: FakeSidecar) -> None:

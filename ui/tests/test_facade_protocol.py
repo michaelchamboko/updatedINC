@@ -103,10 +103,10 @@ def test_envelope_line_shapes() -> None:
         Response(
             id="u1",
             ok=False,
-            error=ErrorBody("unknown_verb", "unknown verb: start_meeting"),
+            error=ErrorBody("unknown_verb", "unknown verb: not_a_verb"),
         ).to_line()
         == '{"id":"u1","ok":false,"error":{"code":"unknown_verb",'
-        '"message":"unknown verb: start_meeting"}}'
+        '"message":"unknown verb: not_a_verb"}}'
     )
     assert Event(event="probe", payload={"n": 7}).to_line() == '{"event":"probe","payload":{"n":7}}'
 

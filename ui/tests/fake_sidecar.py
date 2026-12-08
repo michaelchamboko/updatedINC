@@ -29,6 +29,11 @@ class FakeSidecar:
         self._write_lock = threading.Lock()
         self._handlers: dict[str, Handler] = {}
         self._stop = threading.Event()
+        # Meeting session record (T16): idle until start_meeting, active until stop_meeting.
+        self._meeting_id: str | None = None
+        self._meeting_title: str = ""
+        self._meeting_workspace_id: str | None = None
+        self._meeting_start_time: str = ""
 
     def start(self) -> None:
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -146,12 +151,78 @@ class FakeSidecar:
             return self._handshake(id_, params)
         if verb == "ping":
             return Response(id=id_, ok=True, result={"pong": True}).to_line()
+        if verb == "start_meeting":
+            return self._start_meeting(id_, params)
+        if verb == "stop_meeting":
+            return self._stop_meeting(id_, params)
+        if verb == "meeting_status":
+            return self._meeting_status(id_)
         if verb == "":
             return _fail(id_, "bad_request", "missing verb").to_line()
         handler = self._handlers.get(verb)
         if handler is not None:
             return Response(id=id_, ok=True, result=handler(params)).to_line()
         return _fail(id_, "unknown_verb", f"unknown verb: {verb}").to_line()
+
+    def _start_meeting(self, id_: Any, params: dict[str, Any]) -> str:
+        if self._meeting_id is not None:
+            return _fail(
+                id_,
+                "meeting_already_active",
+                f"meeting {self._meeting_id} is already active",
+            ).to_line()
+        title = params.get("title")
+        if not isinstance(title, str) or not title:
+            title = "Meeting"
+        workspace_id = params.get("workspace_id")
+        if not isinstance(workspace_id, str):
+            workspace_id = None
+        self._meeting_id = str(uuid.uuid4())
+        self._meeting_title = title
+        self._meeting_workspace_id = workspace_id
+        self._meeting_start_time = _now_rfc3339()
+        return Response(
+            id=id_,
+            ok=True,
+            result={
+                "meeting_id": self._meeting_id,
+                "start_time": self._meeting_start_time,
+                "title": self._meeting_title,
+                "workspace_id": self._meeting_workspace_id,
+            },
+        ).to_line()
+
+    def _stop_meeting(self, id_: Any, params: dict[str, Any]) -> str:
+        if self._meeting_id is None:
+            return _fail(id_, "no_active_meeting", "no meeting is active").to_line()
+        asked = params.get("meeting_id")
+        if isinstance(asked, str) and asked != self._meeting_id:
+            return _fail(
+                id_,
+                "meeting_not_found",
+                f"meeting {asked} is not the active meeting",
+            ).to_line()
+        meeting_id = self._meeting_id
+        self._meeting_id = None
+        self._meeting_title = ""
+        self._meeting_workspace_id = None
+        self._meeting_start_time = ""
+        return Response(
+            id=id_,
+            ok=True,
+            result={"meeting_id": meeting_id, "end_time": _now_rfc3339()},
+        ).to_line()
+
+    def _meeting_status(self, id_: Any) -> str:
+        if self._meeting_id is None:
+            return Response(
+                id=id_, ok=True, result={"meeting_id": None, "state": "idle"}
+            ).to_line()
+        return Response(
+            id=id_,
+            ok=True,
+            result={"meeting_id": self._meeting_id, "state": "active"},
+        ).to_line()
 
     def _handshake(self, id_: Any, params: dict[str, Any]) -> str:
         asked = params.get("protocol")
@@ -175,6 +246,13 @@ class FakeSidecar:
                 "client_version": str(params.get("client_version", "")),
             },
         ).to_line()
+
+
+def _now_rfc3339() -> str:
+    """RFC3339 timestamp with whole seconds and +00:00 (matches the wire goldens)."""
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
 
 
 def _fail(id_: Any, code: str, message: str) -> Response:

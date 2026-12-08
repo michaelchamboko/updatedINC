@@ -1,7 +1,7 @@
 {
   "error": {
     "code": "unknown_verb",
-    "message": "unknown verb: start_meeting"
+    "message": "unknown verb: not_a_verb"
   },
   "id": "u1",
   "ok": false

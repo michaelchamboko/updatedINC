@@ -85,6 +85,25 @@ class FacadeClient:
         """Health check; returns {"pong": true}."""
         return self.request("ping")
 
+    def start_meeting(
+        self, title: str | None = None, workspace_id: str | None = None
+    ) -> Any:
+        """Start a Meeting session; returns {meeting_id, start_time, title, workspace_id}."""
+        params: dict[str, Any] = {}
+        if title is not None:
+            params["title"] = title
+        if workspace_id is not None:
+            params["workspace_id"] = workspace_id
+        return self.request("start_meeting", params or None)
+
+    def stop_meeting(self, meeting_id: str) -> Any:
+        """Stop the Meeting session; returns {meeting_id, end_time}."""
+        return self.request("stop_meeting", {"meeting_id": meeting_id})
+
+    def meeting_status(self) -> Any:
+        """Idle vs active Meeting; returns {meeting_id, state}."""
+        return self.request("meeting_status")
+
     def request(
         self, verb: str, params: dict[str, Any] | None = None, timeout: float | None = None
     ) -> Any:

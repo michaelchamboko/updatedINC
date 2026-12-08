@@ -4,6 +4,7 @@
 //! carry `id` and `verb`; responses echo `id`; events are typed push messages on
 //! the same connection. See ADR 0001 and the rebuild spec.
 
+use crate::state::{MeetingSession, MeetingStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
@@ -63,11 +64,13 @@ pub struct HandshakeResult {
     pub client_version: String,
 }
 
-/// One Facade connection's state (session identity after handshake).
+/// One Facade connection's state (session identity after handshake, Meeting session).
 #[derive(Debug, Clone)]
 pub struct Facade {
     session_id: Option<String>,
     server_version: String,
+    /// The Meeting session record: active between `start_meeting` and `stop_meeting`.
+    meeting: Option<MeetingSession>,
 }
 
 impl Default for Facade {
@@ -81,12 +84,18 @@ impl Facade {
         Self {
             session_id: None,
             server_version: env!("CARGO_PKG_VERSION").to_string(),
+            meeting: None,
         }
     }
 
     /// Session id after a successful handshake, if any.
     pub fn session_id(&self) -> Option<&str> {
         self.session_id.as_deref()
+    }
+
+    /// The Meeting session record, if any (kept after stop for inspection).
+    pub fn meeting(&self) -> Option<&MeetingSession> {
+        self.meeting.as_ref()
     }
 
     /// Answer one request line. Returns the response line (no trailing newline),
@@ -125,6 +134,9 @@ impl Facade {
                 result: Some(json!({ "pong": true })),
                 error: None,
             },
+            "start_meeting" => self.start_meeting(id, &params),
+            "stop_meeting" => self.stop_meeting(id, &params),
+            "meeting_status" => self.meeting_status(id),
             "" => error_response(id, "bad_request", "missing verb"),
             other => error_response(id, "unknown_verb", &format!("unknown verb: {other}")),
         }
@@ -167,6 +179,106 @@ impl Facade {
         }
     }
 
+    /// `start_meeting`: create a Meeting session record (id + workspace binding slot).
+    /// A second start while one is active fails with `meeting_already_active`.
+    fn start_meeting(&mut self, id: Value, params: &Value) -> Response {
+        if let Some(active) = self.meeting.as_ref().filter(|m| m.status == MeetingStatus::Active) {
+            return error_response(
+                id,
+                "meeting_already_active",
+                &format!("meeting {} is already active", active.id),
+            );
+        }
+        let title = params
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                format!(
+                    "Meeting {}",
+                    chrono::Utc::now().format("%Y-%m-%d %H:%M")
+                )
+            });
+        let workspace_id = params
+            .get("workspace_id")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let meeting_id = uuid::Uuid::new_v4().to_string();
+        let start_time = now_rfc3339();
+        let session = MeetingSession::start(meeting_id.clone(), title.clone(), workspace_id.clone(), start_time.clone());
+        self.meeting = Some(session);
+        Response {
+            id,
+            ok: true,
+            result: Some(json!({
+                "meeting_id": meeting_id,
+                "start_time": start_time,
+                "title": title,
+                "workspace_id": workspace_id,
+            })),
+            error: None,
+        }
+    }
+
+    /// `stop_meeting`: end capture (T17 wires the real capture seam) and finalize
+    /// the session record with an end time.
+    fn stop_meeting(&mut self, id: Value, params: &Value) -> Response {
+        let asked = params.get("meeting_id").and_then(Value::as_str);
+        let Some(session) = self.meeting.as_mut() else {
+            return error_response(id, "no_active_meeting", "no meeting is active");
+        };
+        if session.status != MeetingStatus::Active {
+            return error_response(id, "no_active_meeting", "no meeting is active");
+        }
+        if let Some(asked) = asked {
+            if asked != session.id {
+                return error_response(
+                    id,
+                    "meeting_not_found",
+                    &format!("meeting {asked} is not the active meeting"),
+                );
+            }
+        }
+        // Capture stop seam: T17 wires AudioCaptureManager::stop_capture here.
+        // T16 finalizes the session record only.
+        let meeting_id = session.id.clone();
+        let end_time = now_rfc3339();
+        session.finalize(end_time.clone());
+        Response {
+            id,
+            ok: true,
+            result: Some(json!({
+                "meeting_id": meeting_id,
+                "end_time": end_time,
+            })),
+            error: None,
+        }
+    }
+
+    /// `meeting_status`: idle vs active, with the active meeting id when one is running.
+    fn meeting_status(&self, id: Value) -> Response {
+        match self.meeting.as_ref().filter(|m| m.status == MeetingStatus::Active) {
+            Some(active) => Response {
+                id,
+                ok: true,
+                result: Some(json!({
+                    "meeting_id": active.id,
+                    "state": "active",
+                })),
+                error: None,
+            },
+            None => Response {
+                id,
+                ok: true,
+                result: Some(json!({
+                    "meeting_id": Value::Null,
+                    "state": "idle",
+                })),
+                error: None,
+            },
+        }
+    }
+
     /// Read JSON lines from `input` until EOF, write one response line each.
     /// Empty lines are skipped. Pure stream loop used by unit tests and as the
     /// non-TCP twin of [`FacadeConn::serve`]; production binds via [`FacadeTcp`].
@@ -177,6 +289,11 @@ impl Facade {
             }
         }
     }
+}
+
+/// RFC3339 timestamp with whole seconds and `+00:00` (matches the wire goldens).
+fn now_rfc3339() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
 }
 
 fn error_response(id: Value, code: &str, message: &str) -> Response {
@@ -487,7 +604,7 @@ mod tests {
     #[test]
     fn unknown_verb_is_a_failed_response_that_echoes_id() {
         let mut facade = Facade::new();
-        let out = facade.handle_line(r#"{"id":"u1","verb":"start_meeting"}"#).unwrap();
+        let out = facade.handle_line(r#"{"id":"u1","verb":"not_a_verb"}"#).unwrap();
         let value = parse(&out);
         assert_eq!(value["id"], "u1");
         assert_eq!(value["ok"], false);
@@ -768,7 +885,7 @@ mod tests {
         let golden = crate::contract::read("facade_response_error_unknown_verb");
         let mut facade = Facade::new();
         let out = facade
-            .handle_line(r#"{"id":"u1","verb":"start_meeting"}"#)
+            .handle_line(r#"{"id":"u1","verb":"not_a_verb"}"#)
             .unwrap();
         assert_eq!(parse(&out), golden, "unknown_verb drifted from its golden");
     }
@@ -781,6 +898,177 @@ mod tests {
             .handle_line(r#"{"id":"h2","verb":"handshake","params":{"protocol":99}}"#)
             .unwrap();
         assert_eq!(parse(&out), golden, "protocol_mismatch drifted from its golden");
+    }
+
+    // --- T16: Meeting start/stop/status verbs ---
+
+    /// Pin the wire shape of a start_meeting response (timestamps and ids are live values).
+    fn assert_start_shape(value: &Value, golden: &Value) {
+        let mut got = value.clone();
+        got["result"]["meeting_id"] = golden["result"]["meeting_id"].clone();
+        got["result"]["start_time"] = golden["result"]["start_time"].clone();
+        assert_eq!(got, *golden, "start_meeting response drifted from facade_response_start_meeting.json");
+    }
+
+    #[test]
+    fn golden_start_meeting_response_matches_handle_line() {
+        let golden = crate::contract::read("facade_response_start_meeting");
+        let mut facade = Facade::new();
+        let req = crate::contract::read("facade_request_start_meeting");
+        let out = facade
+            .handle_line(serde_json::to_string(&req).unwrap().as_str())
+            .expect("start_meeting answers");
+        assert_start_shape(&parse(&out), &golden);
+    }
+
+    #[test]
+    fn golden_stop_meeting_response_matches_handle_line() {
+        let stop_golden = crate::contract::read("facade_response_stop_meeting");
+        let mut facade = Facade::new();
+        let start_req = crate::contract::read("facade_request_start_meeting");
+        let out = facade
+            .handle_line(serde_json::to_string(&start_req).unwrap().as_str())
+            .expect("start_meeting answers");
+        let started = parse(&out);
+        let meeting_id = started["result"]["meeting_id"].as_str().expect("meeting_id").to_string();
+        let mut stop_req = crate::contract::read("facade_request_stop_meeting");
+        // The golden stop request names meeting m1; retarget it at the live id.
+        stop_req["params"]["meeting_id"] = json!(meeting_id);
+        let out = facade
+            .handle_line(serde_json::to_string(&stop_req).unwrap().as_str())
+            .expect("stop_meeting answers");
+        let mut got = parse(&out);
+        got["result"]["meeting_id"] = stop_golden["result"]["meeting_id"].clone();
+        got["result"]["end_time"] = stop_golden["result"]["end_time"].clone();
+        assert_eq!(got, stop_golden, "stop_meeting response drifted from facade_response_stop_meeting.json");
+    }
+
+    #[test]
+    fn golden_meeting_status_idle_matches_handle_line() {
+        let golden = crate::contract::read("facade_response_meeting_status_idle");
+        let mut facade = Facade::new();
+        let req = crate::contract::read("facade_request_meeting_status");
+        let out = facade
+            .handle_line(serde_json::to_string(&req).unwrap().as_str())
+            .expect("meeting_status answers");
+        assert_eq!(parse(&out), golden, "idle status drifted from facade_response_meeting_status_idle.json");
+    }
+
+    #[test]
+    fn golden_meeting_status_active_matches_handle_line() {
+        let golden = crate::contract::read("facade_response_meeting_status_active");
+        let mut facade = Facade::new();
+        let start_req = crate::contract::read("facade_request_start_meeting");
+        let out = facade
+            .handle_line(serde_json::to_string(&start_req).unwrap().as_str())
+            .expect("start_meeting answers");
+        assert!(parse(&out)["ok"].as_bool().unwrap_or(false), "start_meeting succeeded");
+        let req = crate::contract::read("facade_request_meeting_status");
+        let out = facade
+            .handle_line(serde_json::to_string(&req).unwrap().as_str())
+            .expect("meeting_status answers");
+        let mut got = parse(&out);
+        // meeting_id is a live UUID: pin the shape against the golden value.
+        assert!(got["result"]["meeting_id"].is_string());
+        got["result"]["meeting_id"] = golden["result"]["meeting_id"].clone();
+        assert_eq!(got, golden, "active status drifted from facade_response_meeting_status_active.json");
+    }
+
+    #[test]
+    fn start_meeting_creates_a_session_record_with_workspace_slot() {
+        let mut facade = Facade::new();
+        let out = facade
+            .handle_line(r#"{"id":"m1","verb":"start_meeting","params":{"title":"Weekly sync","workspace_id":"w1"}}"#)
+            .unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], true);
+        let session = facade.meeting().expect("session record exists");
+        assert_eq!(session.id, value["result"]["meeting_id"].as_str().unwrap());
+        assert_eq!(session.title, "Weekly sync");
+        assert_eq!(session.workspace_id.as_deref(), Some("w1"));
+        assert_eq!(session.status, MeetingStatus::Active);
+        assert!(session.end_time.is_none());
+        assert!(!session.start_time.is_empty());
+    }
+
+    #[test]
+    fn stop_meeting_finalizes_the_session_record() {
+        let mut facade = Facade::new();
+        let out = facade
+            .handle_line(r#"{"id":"m1","verb":"start_meeting","params":{"title":"T","workspace_id":"w1"}}"#)
+            .unwrap();
+        let meeting_id = parse(&out)["result"]["meeting_id"].as_str().unwrap().to_string();
+        let out = facade
+            .handle_line(&format!(r#"{{"id":"m2","verb":"stop_meeting","params":{{"meeting_id":"{meeting_id}"}}}}"#))
+            .unwrap();
+        assert_eq!(parse(&out)["ok"], true);
+        let session = facade.meeting().expect("session kept after stop");
+        assert_eq!(session.status, MeetingStatus::Ended);
+        assert!(session.end_time.is_some(), "finalized with end_time");
+        assert_eq!(session.workspace_id.as_deref(), Some("w1"));
+    }
+
+    #[test]
+    fn start_meeting_while_active_is_an_error() {
+        let mut facade = Facade::new();
+        facade
+            .handle_line(r#"{"id":"m1","verb":"start_meeting"}"#)
+            .unwrap();
+        let out = facade
+            .handle_line(r#"{"id":"m2","verb":"start_meeting"}"#)
+            .unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "meeting_already_active");
+    }
+
+    #[test]
+    fn stop_meeting_without_an_active_meeting_is_an_error() {
+        let mut facade = Facade::new();
+        let out = facade
+            .handle_line(r#"{"id":"m2","verb":"stop_meeting","params":{"meeting_id":"m1"}}"#)
+            .unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "no_active_meeting");
+    }
+
+    #[test]
+    fn stop_meeting_with_a_mismatched_id_is_an_error() {
+        let mut facade = Facade::new();
+        facade
+            .handle_line(r#"{"id":"m1","verb":"start_meeting"}"#)
+            .unwrap();
+        let out = facade
+            .handle_line(r#"{"id":"m2","verb":"stop_meeting","params":{"meeting_id":"other"}}"#)
+            .unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "meeting_not_found");
+    }
+
+    #[test]
+    fn meeting_status_moves_idle_to_active_and_back() {
+        let mut facade = Facade::new();
+        let out = facade.handle_line(r#"{"id":"s1","verb":"meeting_status"}"#).unwrap();
+        assert_eq!(parse(&out)["result"]["state"], "idle");
+        let out = facade
+            .handle_line(r#"{"id":"m1","verb":"start_meeting"}"#)
+            .unwrap();
+        let meeting_id = parse(&out)["result"]["meeting_id"].clone();
+        let out = facade.handle_line(r#"{"id":"s2","verb":"meeting_status"}"#).unwrap();
+        let active = parse(&out);
+        assert_eq!(active["result"]["state"], "active");
+        assert_eq!(active["result"]["meeting_id"], meeting_id);
+        facade
+            .handle_line(&format!(
+                r#"{{"id":"m2","verb":"stop_meeting","params":{{"meeting_id":"{mid}"}}}}"#,
+                mid = meeting_id.as_str().unwrap()
+            ))
+            .unwrap();
+        let out = facade.handle_line(r#"{"id":"s3","verb":"meeting_status"}"#).unwrap();
+        assert_eq!(parse(&out)["result"]["state"], "idle");
+        assert!(parse(&out)["result"]["meeting_id"].is_null());
     }
 
     #[test]
