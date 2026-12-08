@@ -297,7 +297,6 @@
     "phaseSavingTranscript": "Guardando la transcripción",
     "phaseTranscribing": "Transcribiendo",
     "unexpected": "NexQ tuvo un problema inesperado mientras trabajaba en esto.",
-    "untitledRecording": "Grabación",
     "waitingForMeeting": "Esperando a que termine tu reunión",
     "phaseRecognizing": "Reconociendo personas",
     "phaseSeparating": "Separando voces",
@@ -588,7 +587,6 @@
     "black": "La pantalla salió en negro. Puede estar bloqueada o mostrar contenido protegido.",
     "captureFailed": "NexQ no pudo capturar la pantalla.",
     "meetingOnly": "La captura de pantalla solo está disponible durante una reunión.",
-    "overlayOnly": "La captura de pantalla solo está disponible desde la superposición de la reunión.",
     "windowsOnly": "Por ahora, capturar la pantalla solo está disponible en Windows."
   },
   "settings": {
@@ -690,21 +688,6 @@
     "undoStale": "No se puede deshacer: esta reunión cambió después de guardar.",
     "reviewNotReady": "El reconocimiento de personas todavía no está disponible: el archivo de reuniones no se actualizó."
   },
-  "stealth": {
-    "changeFailedHidden": "No se pudo cambiar la visibilidad al compartir pantalla ({{window}}: {{reason}}). NexQ sigue oculto al compartir pantalla.",
-    "changeFailedNotRestored": "No se pudo cambiar la visibilidad al compartir pantalla ({{window}}: {{reason}}) y tampoco se pudieron restaurar estas ventanas: {{windows}}. Vuelve a cambiarlo o reinicia NexQ.",
-    "changeFailedVisible": "No se pudo cambiar la visibilidad al compartir pantalla ({{window}}: {{reason}}). NexQ sigue visible al compartir pantalla.",
-    "notSupported": "Ocultar al compartir pantalla no está disponible en esta plataforma.",
-    "noteGnome": "GNOME todavía no permite que las aplicaciones oculten una ventana al compartir pantalla. Comparte una sola ventana en lugar de toda la pantalla.",
-    "noteHyprland": "Hyprland puede ocultar NexQ con una regla de ventana no_screen_share en tu configuración. Consulta la guía de solución de problemas.",
-    "noteKde": "En KDE Plasma, KWin mantiene las ventanas de NexQ fuera de la pantalla compartida, las grabaciones y las capturas.",
-    "noteKdeOld": "Requiere KDE Plasma 6.6 o posterior.",
-    "noteMac": "Algunos grabadores en macOS 14 y posteriores (ScreenCaptureKit) aún pueden capturar ventanas.",
-    "noteOther": "No disponible en esta plataforma.",
-    "noteWayland": "Tu escritorio no permite que las aplicaciones oculten una ventana al compartir pantalla. Comparte una sola ventana en lugar de toda la pantalla.",
-    "noteWindows": "Requiere Windows 10 versión 2004 o posterior.",
-    "noteX11": "No disponible en X11, donde cualquier aplicación puede capturar toda la pantalla. KDE Plasma 6.6 o posterior en Wayland puede ocultar NexQ."
-  },
   "stt": {
     "autoDetect": {
       "needsSeparateSetup": "La detección automática necesita que \"Tú\" y \"Otros\" se configuren por separado. Abre Audio y dispositivos, elige un proveedor de reconocimiento de voz para cada lado y empieza de nuevo.",
@@ -735,7 +718,6 @@
     "maiDrainTimeout": "Azure MAI Streaming tardó demasiado en terminar las últimas palabras.",
     "maiKeyMissing": "Introduce tu clave de Azure MAI Streaming en Configuración, Proveedores de STT.",
     "maiLauncher": "El lanzador de NexQ dejó de responder a Azure MAI Streaming. Vuelve a abrir el lanzador o reinicia la captura.",
-    "maiLauncherOnly": "Azure MAI Streaming solo está disponible en la ventana del lanzador.",
     "maiModel": "Azure rechazó MAI-Transcribe-2-Streaming. Revisa la región del recurso de Speech y la disponibilidad del modelo.",
     "maiNetwork": "Azure MAI Streaming no pudo conectar con el servicio de Speech. Revisa la conexión con Azure e inténtalo de nuevo.",
     "maiRegionMissing": "Introduce tu región de Azure MAI Streaming en Configuración, Proveedores de STT.",

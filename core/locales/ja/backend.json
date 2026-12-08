@@ -297,7 +297,6 @@
     "phaseSavingTranscript": "文字起こしを保存中",
     "phaseTranscribing": "文字起こし中",
     "unexpected": "NexQで、この処理中に予期しない問題が発生しました。",
-    "untitledRecording": "録音",
     "waitingForMeeting": "会議の終了を待っています",
     "phaseRecognizing": "人を認識中",
     "phaseSeparating": "声を分離中",
@@ -588,7 +587,6 @@
     "black": "画面が真っ黒でした。ロックされているか、保護されたコンテンツが表示されている可能性があります。",
     "captureFailed": "NexQは画面をキャプチャできませんでした。",
     "meetingOnly": "画面のキャプチャは、会議中のみ利用できます。",
-    "overlayOnly": "画面のキャプチャは、会議のオーバーレイからのみ利用できます。",
     "windowsOnly": "画面のキャプチャは、今のところWindowsでのみ利用できます。"
   },
   "settings": {
@@ -690,21 +688,6 @@
     "undoStale": "元に戻せません。保存した後にこの会議が変更されました。",
     "reviewNotReady": "会議のファイルがアップグレードされていないため、人物の認識はまだ利用できません。"
   },
-  "stealth": {
-    "changeFailedHidden": "画面共有での表示を変更できませんでした（{{window}}：{{reason}}）。NexQは引き続き画面共有から隠れています。",
-    "changeFailedNotRestored": "画面共有での表示を変更できませんでした（{{window}}：{{reason}}）。さらに、次のウィンドウを元に戻せませんでした：{{windows}}。もう一度切り替えるか、NexQを再起動してください。",
-    "changeFailedVisible": "画面共有での表示を変更できませんでした（{{window}}：{{reason}}）。NexQは引き続き画面共有に表示されます。",
-    "notSupported": "画面共有から隠す機能は、このプラットフォームでは利用できません。",
-    "noteGnome": "GNOMEでは、アプリが画面共有からウィンドウを隠すことはまだできません。画面全体ではなく、1つのウィンドウを共有してください。",
-    "noteHyprland": "Hyprlandでは、設定ファイルにno_screen_shareのウィンドウルールを追加するとNexQを隠せます。トラブルシューティングガイドを参照してください。",
-    "noteKde": "KDE Plasmaでは、KWinがNexQのウィンドウを画面共有、録画、スクリーンショットから除外します。",
-    "noteKdeOld": "KDE Plasma 6.6以降が必要です。",
-    "noteMac": "macOS 14以降の一部のレコーダー（ScreenCaptureKit）では、ウィンドウをキャプチャできる場合があります。",
-    "noteOther": "このプラットフォームでは利用できません。",
-    "noteWayland": "お使いのデスクトップでは、アプリが画面共有からウィンドウを隠すことはできません。画面全体ではなく、1つのウィンドウを共有してください。",
-    "noteWindows": "Windows 10のバージョン2004以降が必要です。",
-    "noteX11": "X11では使用できません。X11ではどのアプリも画面全体をキャプチャできるためです。Wayland上のKDE Plasma 6.6以降ではNexQを隠せます。"
-  },
   "stt": {
     "autoDetect": {
       "needsSeparateSetup": "言語の自動検出を使うには、自分と相手を別々に設定する必要があります。「音声とデバイス」を開き、それぞれの音声認識プロバイダーを選択してから、もう一度開始してください。",
@@ -735,7 +718,6 @@
     "maiDrainTimeout": "Azure MAI Streamingが、最後の言葉の処理を終えるまでに時間がかかりすぎました。",
     "maiKeyMissing": "設定の「STTプロバイダー」で、Azure MAI Streamingのキーを入力してください。",
     "maiLauncher": "NexQのランチャーがAzure MAI Streamingに応答しなくなりました。ランチャーを開き直すか、取り込みを再開してください。",
-    "maiLauncherOnly": "Azure MAI Streamingを使えるのは、ランチャーのウィンドウだけです。",
     "maiModel": "AzureがMAI-Transcribe-2-Streamingを拒否しました。Speechリソースのリージョンと、モデルを利用できるかどうかを確認してください。",
     "maiNetwork": "Azure MAI StreamingがSpeechサービスに接続できませんでした。Azureへの接続を確認して、もう一度お試しください。",
     "maiRegionMissing": "設定の「STTプロバイダー」で、Azure MAI Streamingのリージョンを入力してください。",

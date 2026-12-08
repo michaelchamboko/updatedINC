@@ -297,7 +297,6 @@
     "phaseSavingTranscript": "Transkript wird gespeichert",
     "phaseTranscribing": "Wird transkribiert",
     "unexpected": "NexQ ist dabei auf ein unerwartetes Problem gestoßen.",
-    "untitledRecording": "Aufnahme",
     "waitingForMeeting": "Wartet auf das Ende Ihres Meetings",
     "phaseRecognizing": "Personen erkennen",
     "phaseSeparating": "Stimmen trennen",
@@ -588,7 +587,6 @@
     "black": "Der Bildschirm war schwarz. Möglicherweise ist er gesperrt oder zeigt geschützte Inhalte.",
     "captureFailed": "NexQ konnte den Bildschirm nicht aufnehmen.",
     "meetingOnly": "Die Bildschirmaufnahme ist nur während eines Meetings verfügbar.",
-    "overlayOnly": "Die Bildschirmaufnahme ist nur im Meeting-Overlay verfügbar.",
     "windowsOnly": "Die Bildschirmaufnahme ist vorerst nur unter Windows verfügbar."
   },
   "settings": {
@@ -690,21 +688,6 @@
     "undoStale": "Rückgängig nicht möglich: Dieses Meeting wurde nach dem Speichern geändert.",
     "reviewNotReady": "Die Personenerkennung ist noch nicht verfügbar: Die Meeting-Datei wurde nicht aktualisiert."
   },
-  "stealth": {
-    "changeFailedHidden": "Die Sichtbarkeit bei Bildschirmfreigabe konnte nicht geändert werden ({{window}}: {{reason}}). NexQ bleibt bei Bildschirmfreigabe ausgeblendet.",
-    "changeFailedNotRestored": "Die Sichtbarkeit bei Bildschirmfreigabe konnte nicht geändert werden ({{window}}: {{reason}}), und diese Fenster konnten nicht zurückgesetzt werden: {{windows}}. Schalten Sie die Option erneut um oder starten Sie NexQ neu.",
-    "changeFailedVisible": "Die Sichtbarkeit bei Bildschirmfreigabe konnte nicht geändert werden ({{window}}: {{reason}}). NexQ bleibt bei Bildschirmfreigabe sichtbar.",
-    "notSupported": "Das Ausblenden bei Bildschirmfreigabe ist auf dieser Plattform nicht verfügbar.",
-    "noteGnome": "GNOME erlaubt Apps noch nicht, ein Fenster vor der Bildschirmfreigabe zu verbergen. Geben Sie ein einzelnes Fenster statt des ganzen Bildschirms frei.",
-    "noteHyprland": "Hyprland kann NexQ mit einer no_screen_share-Fensterregel in Ihrer Konfiguration verbergen. Siehe die Anleitung zur Fehlerbehebung.",
-    "noteKde": "Unter KDE Plasma hält KWin die Fenster von NexQ aus Bildschirmfreigaben, Aufnahmen und Bildschirmfotos heraus.",
-    "noteKdeOld": "Erfordert KDE Plasma 6.6 oder neuer.",
-    "noteMac": "Einige Aufnahmeprogramme unter macOS 14 und neuer (ScreenCaptureKit) können Fenster weiterhin aufnehmen.",
-    "noteOther": "Auf dieser Plattform nicht verfügbar.",
-    "noteWayland": "Ihre Desktopumgebung erlaubt Apps nicht, ein Fenster vor der Bildschirmfreigabe zu verbergen. Geben Sie ein einzelnes Fenster statt des ganzen Bildschirms frei.",
-    "noteWindows": "Erfordert Windows 10 Version 2004 oder neuer.",
-    "noteX11": "Unter X11 nicht verfügbar, da dort jede App den ganzen Bildschirm aufnehmen kann. KDE Plasma 6.6 oder neuer unter Wayland kann NexQ verbergen."
-  },
   "stt": {
     "autoDetect": {
       "needsSeparateSetup": "Die automatische Erkennung braucht getrennte Einstellungen für „Ich“ und „Andere“. Öffnen Sie „Audio und Geräte“, wählen Sie für jede Seite einen Anbieter für die Spracherkennung und starten Sie dann erneut.",
@@ -735,7 +718,6 @@
     "maiDrainTimeout": "Azure MAI Streaming hat zu lange gebraucht, um die letzten Wörter abzuschließen.",
     "maiKeyMissing": "Geben Sie Ihren Schlüssel für Azure MAI Streaming in den Einstellungen unter „STT-Anbieter“ ein.",
     "maiLauncher": "Der NexQ-Launcher reagiert nicht mehr auf Azure MAI Streaming. Öffnen Sie den Launcher erneut oder starten Sie die Aufnahme neu.",
-    "maiLauncherOnly": "Azure MAI Streaming ist nur im Launcher-Fenster verfügbar.",
     "maiModel": "Azure hat MAI-Transcribe-2-Streaming abgelehnt. Prüfen Sie die Region der Speech-Ressource und die Verfügbarkeit des Modells.",
     "maiNetwork": "Azure MAI Streaming konnte den Speech-Dienst nicht erreichen. Prüfen Sie die Verbindung zu Azure und versuchen Sie es erneut.",
     "maiRegionMissing": "Geben Sie Ihre Region für Azure MAI Streaming in den Einstellungen unter „STT-Anbieter“ ein.",

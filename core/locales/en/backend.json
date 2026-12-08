@@ -297,7 +297,6 @@
     "phaseSavingTranscript": "Saving the transcript",
     "phaseTranscribing": "Transcribing",
     "unexpected": "NexQ hit an unexpected problem while working on this.",
-    "untitledRecording": "Recording",
     "waitingForMeeting": "Waiting for your meeting to end",
     "phaseRecognizing": "Recognizing people",
     "phaseSeparating": "Separating voices",
@@ -588,7 +587,6 @@
     "black": "The screen came out black. It may be locked or showing protected content.",
     "captureFailed": "NexQ couldn't capture the screen.",
     "meetingOnly": "Screen capture is only available during a meeting.",
-    "overlayOnly": "Screen capture is only available from the meeting overlay.",
     "windowsOnly": "Capturing the screen is only available on Windows for now."
   },
   "settings": {
@@ -690,21 +688,6 @@
     "undoStale": "Can't undo: this meeting changed after you saved.",
     "reviewNotReady": "Recognize people isn't available yet: the meetings file wasn't upgraded."
   },
-  "stealth": {
-    "changeFailedHidden": "Couldn't change screen-share visibility ({{window}}: {{reason}}). NexQ is still hidden from screen share.",
-    "changeFailedNotRestored": "Couldn't change screen-share visibility ({{window}}: {{reason}}), and these windows couldn't be put back: {{windows}}. Toggle it again or restart NexQ.",
-    "changeFailedVisible": "Couldn't change screen-share visibility ({{window}}: {{reason}}). NexQ is still visible in screen share.",
-    "notSupported": "Hiding from screen share isn't available on this platform.",
-    "noteGnome": "GNOME doesn't let apps hide a window from screen sharing yet. Share a single window instead of your whole screen.",
-    "noteHyprland": "Hyprland can hide NexQ with a no_screen_share window rule in your config. See the troubleshooting guide.",
-    "noteKde": "On KDE Plasma, KWin keeps NexQ's windows out of screen sharing, recordings and screenshots.",
-    "noteKdeOld": "Needs KDE Plasma 6.6 or later.",
-    "noteMac": "Some recorders on macOS 14 and later (ScreenCaptureKit) can still capture windows.",
-    "noteOther": "Not available on this platform.",
-    "noteWayland": "Your desktop doesn't let apps hide a window from screen sharing. Share a single window instead of your whole screen.",
-    "noteWindows": "Requires Windows 10 version 2004 or later.",
-    "noteX11": "Not available on X11, where any app can capture the whole screen. KDE Plasma 6.6 or later on Wayland can hide NexQ."
-  },
   "stt": {
     "autoDetect": {
       "needsSeparateSetup": "Auto-detect needs You and Them to be set up separately. Open Audio & Devices, choose a speech-to-text provider for each side, then start again.",
@@ -735,7 +718,6 @@
     "maiDrainTimeout": "Azure MAI Streaming took too long to finish the last words.",
     "maiKeyMissing": "Add your Azure MAI Streaming key in Settings, STT Providers.",
     "maiLauncher": "The NexQ launcher stopped responding to Azure MAI Streaming. Reopen the launcher or restart capture.",
-    "maiLauncherOnly": "Azure MAI Streaming is only available in the launcher window.",
     "maiModel": "Azure rejected MAI-Transcribe-2-Streaming. Check the Speech resource region and model availability.",
     "maiNetwork": "Azure MAI Streaming could not reach the Speech service. Check the connection to Azure and try again.",
     "maiRegionMissing": "Add your Azure MAI Streaming region in Settings, STT Providers.",
