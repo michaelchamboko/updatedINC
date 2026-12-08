@@ -165,7 +165,7 @@ npm run build                    # tsc + Vite production build
 cd core && cargo test --lib # Rust unit tests
 ```
 
-CI runs on pull requests to `main` that change more than docs or the website. The Windows job builds and tests the frontend, and the Windows, macOS and Linux jobs run `cargo check` and `cargo test --lib`.
+CI runs on pull requests to `main` that change more than docs or the website. The Windows job runs `cargo check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --lib` in `core/` (the Sidecar). macOS and Linux run `cargo check` and `cargo test --lib`. A failed step fails the workflow; CI must pass before merge.
 
 - Add or update tests for behavior you change. Frontend tests live next to the code (`*.test.ts` / `*.test.tsx`); Rust tests are `#[cfg(test)]` modules in the same file.
 - For audio, STT and overlay changes, also do a manual smoke test with `npx tauri dev` and describe what you tested in the PR.
