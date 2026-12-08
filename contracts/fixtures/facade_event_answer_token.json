@@ -1,0 +1,7 @@
+{
+  "event": "answer_token",
+  "payload": {
+    "answer_id": "ans-1",
+    "token": "The budget"
+  }
+}

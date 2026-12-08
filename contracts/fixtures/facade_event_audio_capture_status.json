@@ -1,0 +1,9 @@
+{
+  "event": "audio_capture_status",
+  "payload": {
+    "device": "Default Microphone",
+    "message": "",
+    "side": "you",
+    "state": "recovered"
+  }
+}

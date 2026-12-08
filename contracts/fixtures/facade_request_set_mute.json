@@ -1,0 +1,8 @@
+{
+  "id": "u1",
+  "params": {
+    "muted": true,
+    "side": "you"
+  },
+  "verb": "set_mute"
+}

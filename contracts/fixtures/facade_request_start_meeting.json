@@ -1,0 +1,8 @@
+{
+  "id": "m1",
+  "params": {
+    "title": "Weekly sync",
+    "workspace_id": "w1"
+  },
+  "verb": "start_meeting"
+}

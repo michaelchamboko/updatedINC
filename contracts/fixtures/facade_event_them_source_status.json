@@ -1,0 +1,11 @@
+{
+  "event": "them_source_status",
+  "payload": {
+    "app_name": "Zoom",
+    "exe": "Zoom.exe",
+    "meeting_only": true,
+    "mode": "app",
+    "note": null,
+    "state": "capturing"
+  }
+}

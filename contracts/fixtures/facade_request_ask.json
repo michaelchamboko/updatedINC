@@ -1,0 +1,9 @@
+{
+  "id": "a1",
+  "params": {
+    "meeting_id": "m1",
+    "question": "What was agreed?",
+    "workspace_id": "w1"
+  },
+  "verb": "ask"
+}

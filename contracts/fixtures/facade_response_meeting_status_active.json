@@ -1,0 +1,8 @@
+{
+  "id": "s1",
+  "ok": true,
+  "result": {
+    "meeting_id": "m1",
+    "state": "active"
+  }
+}

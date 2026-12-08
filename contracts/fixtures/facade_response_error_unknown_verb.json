@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "unknown_verb",
+    "message": "unknown verb: start_meeting"
+  },
+  "id": "u1",
+  "ok": false
+}

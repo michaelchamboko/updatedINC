@@ -667,4 +667,128 @@ mod tests {
         conn.serve().expect("serve returns after failed push");
         client.join().expect("client thread");
     }
+
+    // --- T13: golden Facade contracts (contracts/fixtures/facade_*.json) ---
+
+    const REQUEST_GOLDENS: &[&str] = &[
+        "facade_request_handshake",
+        "facade_request_ping",
+        "facade_request_start_meeting",
+        "facade_request_stop_meeting",
+        "facade_request_meeting_status",
+        "facade_request_ask",
+        "facade_request_set_mute",
+    ];
+
+    const RESPONSE_GOLDENS: &[&str] = &[
+        "facade_response_handshake",
+        "facade_response_ping",
+        "facade_response_start_meeting",
+        "facade_response_stop_meeting",
+        "facade_response_meeting_status_idle",
+        "facade_response_meeting_status_active",
+        "facade_response_ask",
+        "facade_response_set_mute",
+        "facade_response_error_unknown_verb",
+        "facade_response_error_protocol_mismatch",
+    ];
+
+    const EVENT_GOLDENS: &[&str] = &[
+        "facade_event_listening",
+        "facade_event_audio_capture_status",
+        "facade_event_them_source_status",
+        "facade_event_transcript_update",
+        "facade_event_transcript_final",
+        "facade_event_stt_connection_status",
+        "facade_event_answer_token",
+        "facade_event_answer_end",
+        "facade_event_answer_end_error",
+    ];
+
+    #[test]
+    fn golden_request_envelope_round_trips() {
+        for name in REQUEST_GOLDENS {
+            let golden = crate::contract::read(name);
+            let req: Request = serde_json::from_value(golden.clone())
+                .unwrap_or_else(|e| panic!("{name}: does not fit Request: {e}"));
+            let back = serde_json::to_value(&req).unwrap();
+            assert_eq!(back, golden, "contract `{name}`: Request re-serialisation drifted");
+        }
+    }
+
+    #[test]
+    fn golden_response_envelope_round_trips() {
+        for name in RESPONSE_GOLDENS {
+            let golden = crate::contract::read(name);
+            let resp: Response = serde_json::from_value(golden.clone())
+                .unwrap_or_else(|e| panic!("{name}: does not fit Response: {e}"));
+            let back = serde_json::to_value(&resp).unwrap();
+            assert_eq!(back, golden, "contract `{name}`: Response re-serialisation drifted");
+        }
+    }
+
+    #[test]
+    fn golden_event_envelope_round_trips() {
+        for name in EVENT_GOLDENS {
+            let golden = crate::contract::read(name);
+            let event: Event = serde_json::from_value(golden.clone())
+                .unwrap_or_else(|e| panic!("{name}: does not fit Event: {e}"));
+            let back = serde_json::to_value(&event).unwrap();
+            assert_eq!(back, golden, "contract `{name}`: Event re-serialisation drifted");
+        }
+    }
+
+    #[test]
+    fn golden_handshake_response_matches_handle_line() {
+        let golden = crate::contract::read("facade_response_handshake");
+        let mut facade = Facade::new();
+        let req = crate::contract::read("facade_request_handshake");
+        let out = facade
+            .handle_line(&serde_json::to_string(&req).unwrap())
+            .expect("handshake answers");
+        let mut value = parse(&out);
+        // session_id is a fresh UUID and server_version tracks the crate: pin the shape, not the values.
+        value["result"]["session_id"] = golden["result"]["session_id"].clone();
+        value["result"]["server_version"] = golden["result"]["server_version"].clone();
+        assert_eq!(value, golden, "handshake response drifted from facade_response_handshake.json");
+    }
+
+    #[test]
+    fn golden_ping_response_matches_handle_line() {
+        let golden = crate::contract::read("facade_response_ping");
+        let mut facade = Facade::new();
+        let req = crate::contract::read("facade_request_ping");
+        let out = facade
+            .handle_line(&serde_json::to_string(&req).unwrap())
+            .expect("ping answers");
+        assert_eq!(parse(&out), golden, "ping response drifted from facade_response_ping.json");
+    }
+
+    #[test]
+    fn golden_unknown_verb_error_matches_handle_line() {
+        let golden = crate::contract::read("facade_response_error_unknown_verb");
+        let mut facade = Facade::new();
+        let out = facade
+            .handle_line(r#"{"id":"u1","verb":"start_meeting"}"#)
+            .unwrap();
+        assert_eq!(parse(&out), golden, "unknown_verb drifted from its golden");
+    }
+
+    #[test]
+    fn golden_protocol_mismatch_matches_handle_line() {
+        let golden = crate::contract::read("facade_response_error_protocol_mismatch");
+        let mut facade = Facade::new();
+        let out = facade
+            .handle_line(r#"{"id":"h2","verb":"handshake","params":{"protocol":99}}"#)
+            .unwrap();
+        assert_eq!(parse(&out), golden, "protocol_mismatch drifted from its golden");
+    }
+
+    #[test]
+    fn every_alpha1_golden_exists() {
+        for name in REQUEST_GOLDENS.iter().chain(RESPONSE_GOLDENS).chain(EVENT_GOLDENS) {
+            let path = crate::contract::fixtures_dir().join(format!("{name}.json"));
+            assert!(path.exists(), "missing golden {}", path.display());
+        }
+    }
 }

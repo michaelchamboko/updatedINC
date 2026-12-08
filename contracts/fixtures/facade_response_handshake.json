@@ -1,0 +1,12 @@
+{
+  "id": "h1",
+  "ok": true,
+  "result": {
+    "client": "nexq-ui",
+    "client_version": "0.1.0",
+    "protocol": 1,
+    "server": "nexq-core",
+    "server_version": "3.7.0",
+    "session_id": "s-1"
+  }
+}

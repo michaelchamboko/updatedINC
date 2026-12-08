@@ -1,0 +1,9 @@
+{
+  "event": "stt_connection_status",
+  "payload": {
+    "message": "",
+    "provider": "deepgram",
+    "side": "you",
+    "state": "connected"
+  }
+}

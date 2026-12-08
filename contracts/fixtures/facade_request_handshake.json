@@ -1,0 +1,9 @@
+{
+  "id": "h1",
+  "params": {
+    "client": "nexq-ui",
+    "client_version": "0.1.0",
+    "protocol": 1
+  },
+  "verb": "handshake"
+}

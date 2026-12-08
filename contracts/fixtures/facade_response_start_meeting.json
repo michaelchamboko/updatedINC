@@ -1,0 +1,10 @@
+{
+  "id": "m1",
+  "ok": true,
+  "result": {
+    "meeting_id": "m1",
+    "start_time": "2026-11-25T10:00:00+00:00",
+    "title": "Weekly sync",
+    "workspace_id": "w1"
+  }
+}

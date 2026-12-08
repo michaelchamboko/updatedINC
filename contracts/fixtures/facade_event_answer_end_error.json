@@ -1,0 +1,12 @@
+{
+  "event": "answer_end",
+  "payload": {
+    "answer_id": "ans-1",
+    "cancelled": false,
+    "error": {
+      "code": "provider_failed",
+      "message": "stub provider is not configured"
+    },
+    "text": null
+  }
+}

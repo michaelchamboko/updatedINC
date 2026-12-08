@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "protocol_mismatch",
+    "message": "client speaks protocol 99, server speaks 1"
+  },
+  "id": "h2",
+  "ok": false
+}

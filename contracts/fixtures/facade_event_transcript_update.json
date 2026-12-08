@@ -1,0 +1,13 @@
+{
+  "event": "transcript_update",
+  "payload": {
+    "segment": {
+      "confidence": 0.92,
+      "id": "seg-1",
+      "is_final": false,
+      "speaker": "You",
+      "text": "Hello",
+      "timestamp_ms": 1200
+    }
+  }
+}

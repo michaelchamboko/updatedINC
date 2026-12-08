@@ -1,0 +1,7 @@
+{
+  "id": "m2",
+  "params": {
+    "meeting_id": "m1"
+  },
+  "verb": "stop_meeting"
+}
