@@ -1,0 +1,192 @@
+"""The one Facade client: UI code has no other socket handling.
+
+Connects to the Sidecar's localhost TCP JSON-lines endpoint, performs the
+handshake, sends requests and resolves them by id, and delivers typed events
+to subscribers. See ADR 0001 and core/src/facade.rs for the wire protocol.
+"""
+
+from __future__ import annotations
+
+import socket
+import threading
+from concurrent.futures import Future
+from typing import Any, Callable
+
+from nexq_ui import __version__
+from nexq_ui.facade.protocol import (
+    PROTOCOL,
+    ErrorBody,
+    Event,
+    FacadeError,
+    HandshakeResult,
+    Request,
+    Response,
+    parse_line,
+)
+
+CLIENT_NAME = "nexq-ui"
+DEFAULT_TIMEOUT = 5.0
+
+EventCallback = Callable[[Event], None]
+
+
+class FacadeClient:
+    """JSON-lines Facade connection to the Sidecar (or a fake one in tests)."""
+
+    def __init__(
+        self,
+        port: int,
+        host: str = "127.0.0.1",
+        timeout: float = DEFAULT_TIMEOUT,
+    ) -> None:
+        self._port = port
+        self._host = host
+        self._timeout = timeout
+        self._sock: socket.socket | None = None
+        self._reader: Any = None
+        self._thread: threading.Thread | None = None
+        self._send_lock = threading.Lock()
+        self._pending_lock = threading.Lock()
+        self._pending: dict[Any, Future[Any]] = {}
+        self._callbacks: list[EventCallback] = []
+        self._next_id = 0
+        self._session_id: str | None = None
+
+    @property
+    def session_id(self) -> str | None:
+        """Session id from the handshake, if any."""
+        return self._session_id
+
+    def connect(self) -> None:
+        sock = socket.create_connection((self._host, self._port), timeout=self._timeout)
+        sock.settimeout(None)  # reads block; request() carries the timeouts
+        self._sock = sock
+        self._reader = sock.makefile("rb")
+        self._thread = threading.Thread(
+            target=self._read_loop, name="facade-reader", daemon=True
+        )
+        self._thread.start()
+
+    def handshake(
+        self, client: str = CLIENT_NAME, client_version: str | None = None
+    ) -> HandshakeResult:
+        """Identify this client and agree on the protocol revision."""
+        result = self.request(
+            "handshake",
+            {
+                "client": client,
+                "client_version": __version__ if client_version is None else client_version,
+                "protocol": PROTOCOL,
+            },
+        )
+        handshake = HandshakeResult.from_value(result)
+        self._session_id = handshake.session_id
+        return handshake
+
+    def ping(self) -> Any:
+        """Health check; returns {"pong": true}."""
+        return self.request("ping")
+
+    def request(
+        self, verb: str, params: dict[str, Any] | None = None, timeout: float | None = None
+    ) -> Any:
+        """Send one request and await its result.
+
+        Raises FacadeError when the Sidecar answers ok=false, TimeoutError when
+        no answer arrives, and ConnectionError when the connection is gone.
+        """
+        if self._sock is None:
+            raise ConnectionError("not connected")
+        with self._pending_lock:
+            self._next_id += 1
+            req_id = self._next_id
+            future: Future[Any] = Future()
+            self._pending[req_id] = future
+        try:
+            with self._send_lock:
+                self._sock.sendall(
+                    (Request(id=req_id, verb=verb, params=params).to_line() + "\n").encode()
+                )
+        except OSError as err:
+            with self._pending_lock:
+                self._pending.pop(req_id, None)
+            raise ConnectionError("connection lost") from err
+        try:
+            return future.result(timeout if timeout is not None else self._timeout)
+        finally:
+            with self._pending_lock:
+                self._pending.pop(req_id, None)
+
+    def on_event(self, callback: EventCallback) -> Callable[[], None]:
+        """Subscribe to typed events. Returns an unsubscribe callable."""
+        self._callbacks.append(callback)
+
+        def unsubscribe() -> None:
+            if callback in self._callbacks:
+                self._callbacks.remove(callback)
+
+        return unsubscribe
+
+    def close(self) -> None:
+        sock, self._sock = self._sock, None
+        reader, self._reader = self._reader, None
+        thread, self._thread = self._thread, None
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            sock.close()
+        if reader is not None:
+            try:
+                reader.close()
+            except OSError:
+                pass
+        if thread is not None:
+            thread.join(timeout=self._timeout)
+        self._fail_pending(FacadeError("disconnected", "connection closed"))
+
+    def __enter__(self) -> FacadeClient:
+        if self._sock is None:
+            self.connect()
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+    def _read_loop(self) -> None:
+        try:
+            for raw in self._reader:
+                msg = parse_line(raw.decode("utf-8", errors="replace"))
+                if isinstance(msg, Event):
+                    self._dispatch(msg)
+                elif isinstance(msg, Response):
+                    self._resolve(msg)
+        except (OSError, ValueError):
+            pass
+        self._fail_pending(FacadeError("disconnected", "connection closed"))
+
+    def _dispatch(self, event: Event) -> None:
+        for callback in list(self._callbacks):
+            try:
+                callback(event)
+            except Exception:
+                pass
+
+    def _resolve(self, response: Response) -> None:
+        with self._pending_lock:
+            future = self._pending.pop(response.id, None)
+        if future is None:
+            return
+        if response.ok:
+            future.set_result(response.result)
+        else:
+            error = response.error or ErrorBody("unknown", "request failed")
+            future.set_exception(FacadeError(error.code, error.message))
+
+    def _fail_pending(self, error: FacadeError) -> None:
+        with self._pending_lock:
+            pending, self._pending = self._pending, {}
+        for future in pending.values():
+            if not future.done():
+                future.set_exception(error)

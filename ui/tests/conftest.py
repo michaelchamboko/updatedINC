@@ -16,3 +16,13 @@ def qapp():
 
     app = QApplication.instance() or QApplication([])
     yield app
+
+
+@pytest.fixture
+def fake_sidecar():
+    from tests.fake_sidecar import FakeSidecar
+
+    server = FakeSidecar()
+    server.start()
+    yield server
+    server.stop()
