@@ -399,7 +399,7 @@ mod tests {
 
     #[test]
     fn silero_runs_and_tells_silence_from_a_voiced_signal() {
-        // Needs the ONNX Runtime library staged next to the app (src-tauri/ort,
+        // Needs the ONNX Runtime library staged next to the app (core/ort,
         // from scripts/fetch-onnxruntime.mjs). Without it the test skips, unless
         // NEXQ_REQUIRE_ORT=1 is set, which makes it fail.
         let mut vad = match SileroVad::load() {

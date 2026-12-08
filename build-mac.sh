@@ -79,7 +79,7 @@ if [[ ! -d node_modules ]]; then
 fi
 
 # libclang / CMake generator for macOS (overrides the Windows defaults in
-# src-tauri/.cargo/config.toml).
+# core/.cargo/config.toml).
 # shellcheck source=scripts/macos-env.sh
 source "$SCRIPT_DIR/scripts/macos-env.sh"
 
@@ -96,7 +96,7 @@ else
   npm run tauri build
 fi
 
-APP_SRC="$SCRIPT_DIR/src-tauri/target/$PROFILE/bundle/macos/$APP_NAME.app"
+APP_SRC="$SCRIPT_DIR/core/target/$PROFILE/bundle/macos/$APP_NAME.app"
 if [[ ! -d "$APP_SRC" ]]; then
   echo "✖ Build finished but bundle not found at: $APP_SRC" >&2
   exit 1

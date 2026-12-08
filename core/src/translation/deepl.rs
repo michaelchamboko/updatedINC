@@ -1,4 +1,4 @@
-// src-tauri/src/translation/deepl.rs
+// core/src/translation/deepl.rs
 use super::*;
 use std::time::Instant;
 

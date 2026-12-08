@@ -1,12 +1,12 @@
 //! Text the Rust side shows to people outside the process: the titles of the native
 //! file pickers and of other Rust-made dialogs. English is the source text.
 //!
-//! The text lives in `src-tauri/locales/<code>/tray.json`, next to the other catalogs, and `build.rs`
+//! The text lives in `core/locales/<code>/tray.json`, next to the other catalogs, and `build.rs`
 //! turns every `tray.json` and `language.json` into a table at build time (`tray_catalog.rs` in
 //! OUT_DIR). Adding a language is adding its folder: nothing here changes. English must have every
 //! `Msg` (a test checks it); another language may have only some, and a message it lacks shows in
 //! English. A language without a table (the "en-XA" pseudo language) shows English.
-//! Error and status text the UI shows comes from `src-tauri/locales/<code>/backend.json` instead (see `user_error.rs`).
+//! Error and status text the UI shows comes from `core/locales/<code>/backend.json` instead (see `user_error.rs`).
 //! The wording follows `src/i18n/termbase.json`.
 //!
 //! The saved `uiLanguage` setting seeds the language at startup (`seed_language`).

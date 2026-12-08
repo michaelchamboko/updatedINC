@@ -1,0 +1,38 @@
+# NexQ Native workspace root.
+#
+# Frozen layout (docs/NEXQ-NATIVE-DESIGN-FREEZE.md):
+#   core/ — Rust Sidecar, package `nexq_core` (audio, dual-stream STT, RAG, LLM routing)
+#   ui/   — PySide6 floating overlay, launcher, settings, tray (Python 3.12)
+#   docs/ — design freeze, spec, ADRs
+#
+# The product test seam is the Facade (localhost TCP JSON-lines); see docs/adr/0001.
+
+[workspace]
+resolver = "2"
+members = ["core"]
+
+# The echo canceller's tests run minutes of audio through AEC3; unoptimized
+# that takes tens of seconds.
+[profile.dev.package.sonora]
+opt-level = 3
+[profile.dev.package.sonora-aec3]
+opt-level = 3
+[profile.dev.package.sonora-common-audio]
+opt-level = 3
+[profile.dev.package.sonora-fft]
+opt-level = 3
+[profile.dev.package.sonora-simd]
+opt-level = 3
+
+# A full-screen capture is resized and PNG-encoded for the Ask box
+# (core/src/commands/screen_capture_commands.rs): seconds of work unoptimized.
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3

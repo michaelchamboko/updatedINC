@@ -1,4 +1,4 @@
-// src-tauri/src/translation/microsoft.rs
+// core/src/translation/microsoft.rs
 use super::*;
 use reqwest::Client;
 use serde_json::Value;

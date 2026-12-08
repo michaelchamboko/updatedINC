@@ -53,7 +53,7 @@ On Windows, install the native tools with:
 winget install --silent Kitware.CMake Ninja-build.Ninja LLVM.LLVM
 ```
 
-`src-tauri/.cargo/config.toml` points `LIBCLANG_PATH` at `C:\Program Files\LLVM\bin` and uses the Ninja generator, so `cmake` and `ninja` must be on `PATH`. Open a new shell after installing.
+`core/.cargo/config.toml` points `LIBCLANG_PATH` at `C:\Program Files\LLVM\bin` and uses the Ninja generator, so `cmake` and `ninja` must be on `PATH`. Open a new shell after installing.
 
 See also the official [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
@@ -90,7 +90,7 @@ src/                     React + TypeScript frontend
     types.ts             All TypeScript types (mirrors Rust structs)
     ipc.ts               Typed invoke() wrappers for every Tauri command
     events.ts            Typed Tauri event listeners
-src-tauri/src/           Rust backend
+core/src/           Rust backend
   lib.rs                 Module registration and Tauri setup
   state.rs               AppState: Arc<Mutex<>> manager slots
   commands/              IPC command modules
@@ -119,12 +119,12 @@ website/                 Project website (Astro), deployed to GitHub Pages
 
 ### Adding a Tauri command
 
-1. Write the command in the right module under `src-tauri/src/commands/`:
+1. Write the command in the right module under `core/src/commands/`:
    ```rust
    #[command]
    pub async fn my_command(arg: String, state: State<'_, AppState>, app: AppHandle) -> Result<MyResult, String>
    ```
-2. Register it in `src-tauri/src/lib.rs` (new command groups must be added there too).
+2. Register it in `core/src/lib.rs` (new command groups must be added there too).
 3. Add the types to `src/lib/types.ts` and a wrapper to `src/lib/ipc.ts`.
 4. Backend-to-frontend notifications use `app_handle.emit("event_name", payload)` plus a listener in `events.ts`.
 
@@ -162,7 +162,7 @@ Run these before opening a pull request:
 npx tsc --noEmit                 # TypeScript type check
 npm test                         # Vitest (jsdom) frontend tests
 npm run build                    # tsc + Vite production build
-cd src-tauri && cargo test --lib # Rust unit tests
+cd core && cargo test --lib # Rust unit tests
 ```
 
 CI runs on pull requests to `main` that change more than docs or the website. The Windows job builds and tests the frontend, and the Windows, macOS and Linux jobs run `cargo check` and `cargo test --lib`.
@@ -172,10 +172,10 @@ CI runs on pull requests to `main` that change more than docs or the website. Th
 
 ## Adding a language to question detection
 
-Each language has a pack in `src-tauri/resources/question-packs/`: `<code>.toml` (question words, interview prompts, tags and the most frequent words of the language) and `<code>.cases.tsv` (at least 30 questions and 30 other sentences, one per line, with `q` or `n` and a tab in front). Copy `_template.toml` and `_template.cases.tsv`, fill them in and run:
+Each language has a pack in `core/resources/question-packs/`: `<code>.toml` (question words, interview prompts, tags and the most frequent words of the language) and `<code>.cases.tsv` (at least 30 questions and 30 other sentences, one per line, with `q` or `n` and a tab in front). Copy `_template.toml` and `_template.cases.tsv`, fill them in and run:
 
 ```bash
-cd src-tauri && cargo test --lib question_packs -- --nocapture
+cd core && cargo test --lib question_packs -- --nocapture
 ```
 
 The tests check the format and print precision and recall of your pack on its own cases, and a new pack can never change how another language reads its words. No Rust change is needed; the build embeds every pack it finds. The full guide, with the rules for each field, is [Adding a language to question detection](docs/contributing-question-detection.md).
@@ -236,7 +236,7 @@ Write the description in the imperative mood and keep commits atomic: one logica
 
 Releases are cut by maintainers only:
 
-- `npm run release` reads the commits since the last tag, generates `CHANGELOG.md`, bumps the version in `package.json`, `src/lib/version.ts`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, then commits, tags and pushes.
+- `npm run release` reads the commits since the last tag, generates `CHANGELOG.md`, bumps the version in `package.json`, `src/lib/version.ts`, `core/tauri.conf.json` and `core/Cargo.toml`, then commits, tags and pushes.
 - GitHub Actions builds, signs and publishes the installers and the updater manifest to GitHub Releases.
 - The Linux beta is published only while the repository variable `LINUX_RELEASE` is `true`. A manual run of the Release workflow builds the Linux bundles as a workflow artifact and publishes nothing. The build jobs have no signing key and no write token; the updater signature is made in a separate job that runs no build scripts.
 

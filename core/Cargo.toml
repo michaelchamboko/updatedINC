@@ -1,5 +1,5 @@
 [package]
-name = "nexq"
+name = "nexq_core"
 version = "3.7.0"
 description = "AI Meeting Assistant & Real-Time Interview Copilot"
 authors = ["NexQ"]
@@ -169,32 +169,6 @@ coreaudio-sys = "0.2"
 core-foundation = "0.10"
 # macOS Keychain credential backend (src/credentials/macos_keychain.rs).
 security-framework = "3"
-
-# The echo canceller's tests run minutes of audio through AEC3; unoptimized
-# that takes tens of seconds.
-[profile.dev.package.sonora]
-opt-level = 3
-[profile.dev.package.sonora-aec3]
-opt-level = 3
-[profile.dev.package.sonora-common-audio]
-opt-level = 3
-[profile.dev.package.sonora-fft]
-opt-level = 3
-[profile.dev.package.sonora-simd]
-opt-level = 3
-
-# A full-screen capture is resized and PNG-encoded for the Ask box
-# (src/commands/screen_capture_commands.rs): seconds of work unoptimized.
-[profile.dev.package.image]
-opt-level = 3
-[profile.dev.package.png]
-opt-level = 3
-[profile.dev.package.fdeflate]
-opt-level = 3
-[profile.dev.package.miniz_oxide]
-opt-level = 3
-[profile.dev.package.crc32fast]
-opt-level = 3
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }

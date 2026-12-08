@@ -1,4 +1,4 @@
-// Stages the ONNX Runtime shared library into src-tauri/ort/ so Tauri can bundle
+// Stages the ONNX Runtime shared library into core/ort/ so Tauri can bundle
 // it with the app (see bundle.resources in tauri.windows.conf.json / tauri.macos.conf.json /
 // tauri.linux.conf.json).
 //
@@ -104,7 +104,7 @@ export function extractionPlan(platform, source) {
 }
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const outDir = join(root, "src-tauri", "ort");
+const outDir = join(root, "core", "ort");
 const stampPath = join(outDir, ".version");
 
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");

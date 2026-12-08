@@ -15,7 +15,7 @@ NexQ with a native Windows UI. Rust **Sidecar** owns audio, dual-stream STT, SQL
 ## Commands
 
 ```text
-core:   cargo test, cargo clippy -- -D warnings
+core:   cargo test, cargo clippy -- -D warnings   # workspace root or core/
 ui:     pytest, pyright
 smoke:  handshake + one verb + one event + clean exit
 ```

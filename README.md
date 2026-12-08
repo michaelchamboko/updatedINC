@@ -27,8 +27,10 @@ The UI never captures audio or calls model providers.
 
 ## Development
 
+Repository layout: `core/` (Rust Sidecar, package `nexq_core`) + `ui/` (PySide6) + `docs/`. The root `Cargo.toml` is the workspace.
+
 ```text
-core:   cargo test && cargo clippy -- -D warnings
+core:   cargo test && cargo clippy -- -D warnings   # from repo root or core/
 ui:     pytest && pyright
 ```
 

@@ -32,7 +32,7 @@ Closes #
 ## Checklist
 
 - [ ] `npx tsc --noEmit` passes
-- [ ] `cargo test --lib` passes (in `src-tauri/`), if Rust changed
+- [ ] `cargo test --lib` passes (in `core/`), if Rust changed
 - [ ] Commits follow [Conventional Commits](https://www.conventionalcommits.org/)
 - [ ] `src/lib/types.ts` matches any changed Rust structs, and new commands have wrappers in `src/lib/ipc.ts`
 - [ ] Platform-specific code is gated with `#[cfg(target_os = "...")]` and the other platforms still compile

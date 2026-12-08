@@ -1,6 +1,6 @@
 //! Language packs for question detection.
 //!
-//! Each language is one file, `src-tauri/resources/question-packs/<code>.toml`, with its question words,
+//! Each language is one file, `core/resources/question-packs/<code>.toml`, with its question words,
 //! interview prompts, "whatever" phrases, tags, lead-ins and its most frequent words. A second file,
 //! `<code>.cases.tsv`, holds real sentences that say what the pack must find and leave alone. `build.rs`
 //! embeds every pack, so adding a language is adding those two files (see

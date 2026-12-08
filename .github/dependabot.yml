@@ -7,7 +7,7 @@ version: 2
 updates:
   # Rust backend
   - package-ecosystem: cargo
-    directory: /src-tauri
+    directory: /core
     schedule:
       interval: weekly
       day: monday
@@ -19,7 +19,7 @@ updates:
     ignore:
       # ort is pinned to a release candidate whose ONNX Runtime version must match
       # scripts/fetch-onnxruntime.mjs; whisper-rs builds whisper.cpp with flags tuned in
-      # src-tauri/.cargo/config.toml. Both are upgraded deliberately, by hand.
+      # core/.cargo/config.toml. Both are upgraded deliberately, by hand.
       - dependency-name: ort
       - dependency-name: whisper-rs
     groups:

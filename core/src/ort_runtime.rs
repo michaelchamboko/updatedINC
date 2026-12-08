@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 fn library_candidates(exe_dir: &Path) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
 
-    // Dev convenience: the copy staged into `src-tauri/ort/` by the fetch script.
+    // Dev convenience: the copy staged into `core/ort/` by the fetch script.
     let staged = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ort");
 
     #[cfg(target_os = "windows")]

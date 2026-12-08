@@ -1,4 +1,4 @@
-// Writes src-tauri/nsis/release-info.nsh: what the installer shows about the
+// Writes core/nsis/release-info.nsh: what the installer shows about the
 // version it installs (date, build, what's new, the release's waveform). Runs
 // through tauri.conf.json's beforeBundleCommand.
 
@@ -88,7 +88,7 @@ function main() {
     today: new Date().toISOString().slice(0, 10),
   });
   // The byte order mark tells makensis the file is UTF-8.
-  writeFileSync(`${root}src-tauri/nsis/release-info.nsh`, `﻿${info}`);
+  writeFileSync(`${root}core/nsis/release-info.nsh`, `﻿${info}`);
   console.log(`Installer release info written for ${version}`);
 }
 

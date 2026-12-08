@@ -877,7 +877,7 @@ mod tests {
             std::fs::write(&path, serde_json::to_string_pretty(&current).unwrap() + "\n").unwrap();
         }
         let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("the fixture exists")).unwrap();
-        assert_eq!(saved, current, "src-tauri/fixtures/registry-benchmarks.json is out of date: run with NEXQ_UPDATE_FIXTURES=1");
+        assert_eq!(saved, current, "core/fixtures/registry-benchmarks.json is out of date: run with NEXQ_UPDATE_FIXTURES=1");
     }
 
     #[test]

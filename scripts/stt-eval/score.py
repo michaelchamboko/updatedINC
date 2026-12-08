@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scores the output of the ignored `eval_*` tests in src-tauri/src/stt/eval_harness.rs.
+"""Scores the output of the ignored `eval_*` tests in core/src/stt/eval_harness.rs.
 
 Standard library only; run it with `python -I scripts/stt-eval/score.py ...`. No data lives in
 the repository: the audio and reference transcripts are downloaded to a scratch folder.

@@ -1,5 +1,5 @@
 {
- "about": "Saved `deepgramConfig` values as the app reads them from nexq-settings.json (v3.1.0, v3.3.0, and partial ones). The Rust DeepgramConfig must parse every one of them (a missing field takes its default); `expect` is what the parsed config holds. Read by src-tauri/src/stt/deepgram.rs and src/stores/configStore.v34.test.ts.",
+ "about": "Saved `deepgramConfig` values as the app reads them from nexq-settings.json (v3.1.0, v3.3.0, and partial ones). The Rust DeepgramConfig must parse every one of them (a missing field takes its default); `expect` is what the parsed config holds. Read by core/src/stt/deepgram.rs and src/stores/configStore.v34.test.ts.",
  "cases": [
   {
    "name": "v3.1.0: every field saved",

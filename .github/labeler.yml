@@ -4,7 +4,7 @@
 "area: stt":
   - changed-files:
       - any-glob-to-any-file:
-          - src-tauri/src/stt/**
+          - core/src/stt/**
           - src/settings/STTSettings.tsx
           - src/settings/LocalModelManager.tsx
           - src/hooks/useSpeechRecognition.ts
@@ -13,20 +13,20 @@
 "area: llm":
   - changed-files:
       - any-glob-to-any-file:
-          - src-tauri/src/llm/**
+          - core/src/llm/**
           - src/settings/LLMSettings.tsx
 
 "area: claude":
   - changed-files:
       - any-glob-to-any-file:
-          - src-tauri/src/llm/cli_agent/**
-          - src-tauri/src/commands/claude_cli_commands.rs
+          - core/src/llm/cli_agent/**
+          - core/src/commands/claude_cli_commands.rs
           - src/settings/ClaudeCli*
 
 "area: audio":
   - changed-files:
       - any-glob-to-any-file:
-          - src-tauri/src/audio/**
+          - core/src/audio/**
           - src/settings/MeetingAudioSettings.tsx
 
 "area: overlay":
@@ -43,36 +43,36 @@
   - changed-files:
       - any-glob-to-any-file:
           - src/settings/**
-          - src-tauri/src/commands/settings_commands.rs
+          - core/src/commands/settings_commands.rs
 
 "area: intelligence":
   - changed-files:
       - any-glob-to-any-file:
-          - src-tauri/src/intelligence/**
-          - src-tauri/src/commands/intelligence_commands.rs
+          - core/src/intelligence/**
+          - core/src/commands/intelligence_commands.rs
 
 "area: rag":
   - changed-files:
       - any-glob-to-any-file:
-          - src-tauri/src/rag/**
-          - src-tauri/src/context/**
+          - core/src/rag/**
+          - core/src/context/**
           - src/context/**
 
 "area: translation":
   - changed-files:
       - any-glob-to-any-file:
-          - src-tauri/src/translation/**
-          - src-tauri/src/commands/translation*_commands.rs
+          - core/src/translation/**
+          - core/src/commands/translation*_commands.rs
 
 "area: stealth":
   - changed-files:
       - any-glob-to-any-file:
-          - src-tauri/src/commands/stealth_commands.rs
+          - core/src/commands/stealth_commands.rs
 
 "area: updater":
   - changed-files:
       - any-glob-to-any-file:
-          - src-tauri/src/commands/updater_commands.rs
+          - core/src/commands/updater_commands.rs
           - src/hooks/useUpdater.ts
           - src/stores/updaterStore.ts
 
@@ -81,8 +81,8 @@
       - any-glob-to-any-file:
           - .github/workflows/**
           - scripts/**
-          - src-tauri/.cargo/**
-          - src-tauri/tauri*.json
+          - core/.cargo/**
+          - core/tauri*.json
           - "*.sh"
 
 "platform: macos":

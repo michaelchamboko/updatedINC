@@ -1,4 +1,4 @@
-// src-tauri/src/translation/google.rs
+// core/src/translation/google.rs
 use super::*;
 use std::time::Instant;
 

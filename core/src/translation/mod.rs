@@ -1,4 +1,4 @@
-// src-tauri/src/translation/mod.rs
+// core/src/translation/mod.rs
 pub mod microsoft;
 pub mod google;
 pub mod deepl;

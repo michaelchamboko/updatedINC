@@ -50,7 +50,7 @@
 
 ### 4. Добавить Rust Tauri command
 
-Файл: `src-tauri/src/commands/stt_commands.rs`
+Файл: `core/src/commands/stt_commands.rs`
 
 - Добавить `set_stt_language(app: AppHandle, language: String) -> Result<(), String>`.
 - Убедиться, что STT router существует.
@@ -59,7 +59,7 @@
 
 ### 5. Зарегистрировать Rust command
 
-Файл: `src-tauri/src/lib.rs`
+Файл: `core/src/lib.rs`
 
 - Добавить `stt_commands::set_stt_language` в `tauri::generate_handler![...]`.
 

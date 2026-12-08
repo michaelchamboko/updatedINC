@@ -56,8 +56,8 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
-          # Bump when ggml/whisper build flags in src-tauri/.cargo/config.toml change —
+          workspaces: .
+          # Bump when ggml/whisper build flags in core/.cargo/config.toml change —
           # whisper-rs-sys won't rebuild on env changes, so a stale cache keeps old flags.
           prefix-key: v1-ggml-portable
           key: msvc-${{ steps.msvc.outputs.version }}
@@ -65,7 +65,7 @@ jobs:
       - name: Cache ONNX Runtime
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: src-tauri/ort
+          path: core/ort
           key: ort-${{ runner.os }}-${{ hashFiles('scripts/fetch-onnxruntime.mjs') }}
 
       - name: Stage ONNX Runtime
@@ -73,15 +73,15 @@ jobs:
 
       - name: Rust check
         run: cargo check
-        working-directory: src-tauri
+        working-directory: core
 
       - name: Rust clippy
         run: cargo clippy --all-targets -- -D warnings
-        working-directory: src-tauri
+        working-directory: core
 
       - name: Rust tests
         run: cargo test --lib
-        working-directory: src-tauri
+        working-directory: core
         env:
           # A missing ONNX Runtime fails the Silero test instead of skipping it.
           NEXQ_REQUIRE_ORT: "1"
@@ -99,13 +99,13 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
+          workspaces: .
           prefix-key: v1-ggml-portable
 
       - name: Cache ONNX Runtime
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: src-tauri/ort
+          path: core/ort
           key: ort-${{ runner.os }}-${{ hashFiles('scripts/fetch-onnxruntime.mjs') }}
 
       - name: Stage ONNX Runtime
@@ -113,7 +113,7 @@ jobs:
 
       - name: Rust check and tests
         shell: bash
-        working-directory: src-tauri
+        working-directory: core
         env:
           # A missing ONNX Runtime fails the Silero test instead of skipping it.
           NEXQ_REQUIRE_ORT: "1"
@@ -144,13 +144,13 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
+          workspaces: .
           prefix-key: v1-ggml-portable
 
       - name: Cache ONNX Runtime
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: src-tauri/ort
+          path: core/ort
           key: ort-${{ runner.os }}-${{ hashFiles('scripts/fetch-onnxruntime.mjs') }}
 
       - name: Stage ONNX Runtime
@@ -158,7 +158,7 @@ jobs:
 
       - name: Rust check and tests
         shell: bash
-        working-directory: src-tauri
+        working-directory: core
         env:
           # A missing ONNX Runtime fails the Silero test instead of skipping it.
           NEXQ_REQUIRE_ORT: "1"

@@ -1,4 +1,4 @@
-// src-tauri/src/translation/llm_provider.rs
+// core/src/translation/llm_provider.rs
 use super::*;
 
 pub struct LlmTranslator;

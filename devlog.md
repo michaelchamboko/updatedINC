@@ -47,21 +47,21 @@ Changed areas:
 - `src/lib/ipc.ts`
   - Added frontend IPC wrapper `setSTTLanguage(language)`.
 
-- `src-tauri/src/commands/stt_commands.rs`
+- `core/src/commands/stt_commands.rs`
   - Added Tauri command `set_stt_language`.
 
-- `src-tauri/src/lib.rs`
+- `core/src/lib.rs`
   - Registered `stt_commands::set_stt_language`.
 
 - `src/hooks/useSpeechRecognition.ts`
   - Replaced hardcoded Web Speech `en-US` with persisted `sttLanguage`.
   - Restart effect now reacts to language changes.
 
-- `src-tauri/src/stt/deepgram.rs`
+- `core/src/stt/deepgram.rs`
   - Added Deepgram language normalization.
   - Example: UI `ru-RU` becomes Deepgram API language code `ru`.
 
-- `src-tauri/src/stt/provider.rs`
+- `core/src/stt/provider.rs`
   - Updated Parakeet TDT metadata with multilingual language support, including `ru`.
 
 ### Documentation
@@ -86,7 +86,7 @@ Result:
 Rust:
 
 ```bash
-cd src-tauri
+cd core
 cargo check
 cd ..
 ```
@@ -98,7 +98,7 @@ Result:
 Formatting:
 
 ```bash
-cd src-tauri
+cd core
 cargo fmt --check
 cd ..
 ```
@@ -171,7 +171,7 @@ If this branch will be submitted as a PR, consider either:
 
 ```text
 M CONTRIBUTING.md
-M src-tauri/Cargo.toml
+M core/Cargo.toml
 ```
 
 Current content diff for those files is empty. This appears to be a line-ending/worktree metadata issue. Do not stage them unless there is a real content diff.

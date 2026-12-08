@@ -4,7 +4,7 @@ target/
 
 # Build output
 dist/
-src-tauri/nsis/release-info.nsh
+core/nsis/release-info.nsh
 .astro/
 
 # Environment & secrets
@@ -34,13 +34,13 @@ ehthumbs.db
 *.db-shm
 
 # Tauri
-src-tauri/target/
-src-tauri/gen/
-src-tauri/ort/
+core/target/
+core/gen/
+core/ort/
 WixTools/
 
 # Tauri updater signing key
-src-tauri/.tauri-private-key
+core/.tauri-private-key
 
 # Recordings
 recordings/

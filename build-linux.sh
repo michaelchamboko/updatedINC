@@ -12,7 +12,7 @@
 #
 # Installing puts the AppImage in $INSTALL_DIR as `nexq`, with a menu entry and
 # an icon for your user only (no root). To install system-wide instead, use the
-# .deb or .rpm from src-tauri/target/<profile>/bundle/ with your package manager.
+# .deb or .rpm from core/target/<profile>/bundle/ with your package manager.
 #
 # Environment:
 #   INSTALL_DIR    Override the install location (default: ~/.local/bin)
@@ -94,7 +94,7 @@ if [[ ! -d node_modules ]]; then
 fi
 
 # libclang / CMake generator for Linux (overrides the Windows defaults in
-# src-tauri/.cargo/config.toml).
+# core/.cargo/config.toml).
 # shellcheck source=scripts/linux-env.sh
 source "$SCRIPT_DIR/scripts/linux-env.sh"
 
@@ -117,7 +117,7 @@ else
   npm run tauri build
 fi
 
-BUNDLE_DIR="$SCRIPT_DIR/src-tauri/target/$PROFILE/bundle"
+BUNDLE_DIR="$SCRIPT_DIR/core/target/$PROFILE/bundle"
 shopt -s nullglob
 built=("$BUNDLE_DIR"/deb/*.deb "$BUNDLE_DIR"/rpm/*.rpm "$BUNDLE_DIR"/appimage/*.AppImage)
 shopt -u nullglob
@@ -151,7 +151,7 @@ sleep 1
 
 mkdir -p "$INSTALL_DIR" "$DATA_HOME/applications" "$DATA_HOME/icons/hicolor/128x128/apps"
 install -m 755 "$APP_SRC" "$DEST_BIN"
-install -m 644 "$SCRIPT_DIR/src-tauri/icons/128x128.png" "$DATA_HOME/icons/hicolor/128x128/apps/$BIN_NAME.png"
+install -m 644 "$SCRIPT_DIR/core/icons/128x128.png" "$DATA_HOME/icons/hicolor/128x128/apps/$BIN_NAME.png"
 cat > "$DATA_HOME/applications/$BIN_NAME.desktop" <<EOF
 [Desktop Entry]
 Type=Application

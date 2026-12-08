@@ -63,8 +63,8 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
-          # Bump when ggml/whisper build flags in src-tauri/.cargo/config.toml change —
+          workspaces: .
+          # Bump when ggml/whisper build flags in core/.cargo/config.toml change —
           # whisper-rs-sys won't rebuild on env changes, so a stale cache keeps old flags.
           prefix-key: v1-ggml-portable
           key: msvc-${{ steps.msvc.outputs.version }}
@@ -90,7 +90,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           TAG: ${{ github.ref_name }}
         run: |
-          $files = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe)
+          $files = @(Get-ChildItem core/target/release/bundle/nsis/*-setup.exe)
           if ($files.Count -ne 1) { throw "Expected one installer, found $($files.Count)" }
           $name = $files[0].Name
           if ($env:EVENT -eq 'push' -and $name -ne "NexQ_$($env:TAG.TrimStart('v'))_x64-setup.exe") {
@@ -265,15 +265,15 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
-          # Bump when ggml/whisper build flags in src-tauri/.cargo/config.toml change —
+          workspaces: .
+          # Bump when ggml/whisper build flags in core/.cargo/config.toml change —
           # whisper-rs-sys won't rebuild on env changes, so a stale cache keeps old flags.
           prefix-key: v1-ggml-portable
 
       - name: Install dependencies
         run: npm ci
 
-      # libclang and the CMake generator for whisper.cpp (src-tauri/.cargo/config.toml
+      # libclang and the CMake generator for whisper.cpp (core/.cargo/config.toml
       # holds the Windows defaults).
       - name: macOS build environment
         shell: bash
@@ -299,7 +299,7 @@ jobs:
         run: |
           set -euo pipefail
           version="${TAG#v}"
-          bundle=src-tauri/target/release/bundle
+          bundle=core/target/release/bundle
           dmg="NexQ_${version}_aarch64.dmg"
           [ -f "$bundle/dmg/$dmg" ] || { echo "Expected $bundle/dmg/$dmg (does it match the tag $TAG?)"; ls "$bundle/dmg"; exit 1; }
           [ -d "$bundle/macos/NexQ.app" ] || { echo "No NexQ.app in $bundle/macos"; exit 1; }
@@ -443,15 +443,15 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
-          # Bump when ggml/whisper build flags in src-tauri/.cargo/config.toml change —
+          workspaces: .
+          # Bump when ggml/whisper build flags in core/.cargo/config.toml change —
           # whisper-rs-sys won't rebuild on env changes, so a stale cache keeps old flags.
           prefix-key: v1-ggml-portable
 
       - name: Install dependencies
         run: npm ci
 
-      # libclang and the CMake generator for whisper.cpp (src-tauri/.cargo/config.toml
+      # libclang and the CMake generator for whisper.cpp (core/.cargo/config.toml
       # holds the Windows defaults).
       - name: Linux build environment
         shell: bash
@@ -460,7 +460,7 @@ jobs:
           echo "LIBCLANG_PATH=$LIBCLANG_PATH" >> "$GITHUB_ENV"
           echo "CMAKE_GENERATOR=$CMAKE_GENERATOR" >> "$GITHUB_ENV"
 
-      # Builds the .deb, .rpm and AppImage (src-tauri/tauri.linux.conf.json). No updater
+      # Builds the .deb, .rpm and AppImage (core/tauri.linux.conf.json). No updater
       # artifacts in the build, so the updater key never reaches build scripts.
       - name: Build Tauri app
         shell: bash
@@ -476,7 +476,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          bundle=src-tauri/target/release/bundle
+          bundle=core/target/release/bundle
           shopt -s nullglob
           appimage=("$bundle"/appimage/*.AppImage)
           deb=("$bundle"/deb/*.deb)

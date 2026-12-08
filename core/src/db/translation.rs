@@ -1,4 +1,4 @@
-// src-tauri/src/db/translation.rs
+// core/src/db/translation.rs
 use rusqlite::{params, Connection};
 use uuid::Uuid;
 
