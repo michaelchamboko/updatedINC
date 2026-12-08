@@ -82,21 +82,39 @@ class FakeSidecar:
         self,
         text: str,
         timestamp_ms: int,
-        *args: Any,
-        **kwargs: Any,
+        *,
+        is_final: bool = False,
+        confidence: float = 1.0,
+        segment_id: str | None = None,
     ) -> bool:
         """Push one You (mic) transcript segment — the fixture path, no live mic."""
-        return self.push_segment("You", text, timestamp_ms, *args, **kwargs)
+        return self.push_segment(
+            "You",
+            text,
+            timestamp_ms,
+            is_final=is_final,
+            confidence=confidence,
+            segment_id=segment_id,
+        )
 
     def push_them_segment(
         self,
         text: str,
         timestamp_ms: int,
-        *args: Any,
-        **kwargs: Any,
+        *,
+        is_final: bool = False,
+        confidence: float = 1.0,
+        segment_id: str | None = None,
     ) -> bool:
         """Push one Them (system/call audio) transcript segment — no live capture."""
-        return self.push_segment("Them", text, timestamp_ms, *args, **kwargs)
+        return self.push_segment(
+            "Them",
+            text,
+            timestamp_ms,
+            is_final=is_final,
+            confidence=confidence,
+            segment_id=segment_id,
+        )
 
     def push_segment(
         self,

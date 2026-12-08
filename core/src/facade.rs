@@ -1758,7 +1758,7 @@ mod tests {
     fn one_sides_stall_does_not_block_the_other() {
         let mut facade = facade_with_meeting();
         // You stalls after one partial; Them keeps streaming.
-        facade.push_segment(SpeakerSide::You, stt_speech("half a", false, 100, 0.5));
+        assert!(facade.push_segment(SpeakerSide::You, stt_speech("half a", false, 100, 0.5)));
         assert!(facade.push_segment(SpeakerSide::Them, them_speech("We ship", false, 200, 0.8)));
         assert!(facade.push_segment(SpeakerSide::Them, them_speech("We ship on Friday", true, 300, 0.8)));
         // You resumes; Them has ended.
