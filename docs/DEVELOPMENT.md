@@ -118,4 +118,4 @@ Deleting `nexq.db` (with the app closed) gives you a clean database; migrations 
 - **ONNX Runtime problems.** Local ONNX engines (Parakeet TDT, ORT Streaming) load the runtime staged in `core/ort/`. If loading fails, delete that folder and rerun `node scripts/fetch-onnxruntime.mjs`.
 - **Web Speech hot-swap.** Do not recreate `SpeechRecognition` mid-session; stop it cleanly before switching providers or devices.
 - **Claude CLI provider.** Requires the `claude` CLI installed and logged in with a subscription account. See the [Claude subscription guide](user-guide/claude-subscription.md) and the code in `core/src/llm/cli_agent/`.
-- **Rust debugging.** The backend is a normal Rust binary: attach a debugger such as CodeLLDB (VS Code) or the Visual Studio debugger to the running `nexq` process from a dev build.
+- **Rust debugging.** The backend is a normal Rust binary: attach a debugger such as CodeLLDB (VS Code) or the Visual Studio debugger to the running `nexq` process from a dev build (package `nexq_core`, binary `nexq` until the freeze renames it to `nexq-core.exe`).

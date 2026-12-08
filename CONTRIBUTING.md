@@ -90,7 +90,7 @@ src/                     React + TypeScript frontend
     types.ts             All TypeScript types (mirrors Rust structs)
     ipc.ts               Typed invoke() wrappers for every Tauri command
     events.ts            Typed Tauri event listeners
-core/src/           Rust backend
+core/src/             Rust backend
   lib.rs                 Module registration and Tauri setup
   state.rs               AppState: Arc<Mutex<>> manager slots
   commands/              IPC command modules

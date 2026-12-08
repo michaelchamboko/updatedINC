@@ -9,6 +9,11 @@ edition = "2021"
 name = "nexq_lib"
 crate-type = ["lib", "cdylib", "staticlib"]
 
+# Product binary stays nexq.exe (NSIS, MCP installers, locale strings).
+# Package name is nexq_core; freeze renames the shipped exe to nexq-core.exe at packaging.
+[[bin]]
+name = "nexq"
+path = "src/main.rs"
 
 [features]
 # Headless Sidecar (default): no Tauri, no WebView2. The Python overlay is the UI.
