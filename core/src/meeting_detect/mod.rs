@@ -28,9 +28,8 @@ use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use crate::events::{EventSink, emit_payload, Emit};
+use crate::events::{EventSink, Emit};
 
-use crate::state::AppState;
 use autoend::{AutoEnd, AutoEndEvent, END_COUNTDOWN};
 pub use rules::{AppPolicy, DetectedMeeting, MeetingDetectionConfig};
 
@@ -195,19 +194,19 @@ fn handle(app: &EventSink, event: TrackerEvent) {
                 AppPolicy::Ask => {
                     with_detector(|d| d.island = Island::Offer);
                     emit_meeting_prompt(app);
-                    let _ = app.emit("meeting_detected", prompt_info(meeting));
+                    app.emit("meeting_detected", prompt_info(meeting));
                 }
                 AppPolicy::Auto => {
                     // The launcher starts it and tells us once it has (`detected_meeting_started`).
                     with_detector(|d| d.tracker.prompt_closed());
-                    let _ = app.emit("meeting_autostart", prompt_info(meeting));
+                    app.emit("meeting_autostart", prompt_info(meeting));
                 }
             }
         }
         TrackerEvent::Ended => {
             log::info!("Detected meeting ended");
             hide_offer(app);
-            let _ = app.emit("detected_meeting_ended", ());
+            app.emit("detected_meeting_ended", ());
         }
         TrackerEvent::Hide => hide_offer(app),
     }
@@ -223,7 +222,7 @@ fn handle_auto_end(app: &EventSink, event: AutoEndEvent) {
                 d.island.pill(now)
             });
             emit_meeting_prompt(app);
-            let _ = app.emit("meeting_island", pill);
+            app.emit("meeting_island", pill);
         }
         AutoEndEvent::Cancelled => {
             if with_detector(|d| matches!(d.island, Island::Ending(..))) {
@@ -249,12 +248,12 @@ fn handle_auto_end(app: &EventSink, event: AutoEndEvent) {
 /// saves what it holds (the summary, title and export follow in the launcher,
 /// or right after when nothing is open). The UI owns chrome; this only emits.
 fn stop_meeting(app: &EventSink) {
-    let _ = app.emit("tray_stop_meeting", ());
+    app.emit("tray_stop_meeting", ());
 }
 
 /// Tell the UI a meeting was detected. Python owns the prompt window.
 fn emit_meeting_prompt(app: &EventSink) {
-    let _ = app.emit("meeting_prompt_show", ());
+    app.emit("meeting_prompt_show", ());
 }
 
 /// Hide the offer (the prompt asking to start), if that is what is up.
@@ -267,15 +266,15 @@ fn hide_offer(app: &EventSink) {
         offer
     });
     if closes {
-        let _ = app.emit("meeting_prompt_hide", ());
+        app.emit("meeting_prompt_hide", ());
     }
 }
 
 /// Close whatever the window shows.
 fn close_island(app: &EventSink) {
     with_detector(|d| d.island = Island::Closed);
-    let _ = app.emit("meeting_prompt_hide", ());
-    let _ = app.emit("meeting_island_closed", ());
+    app.emit("meeting_prompt_hide", ());
+    app.emit("meeting_island_closed", ());
 }
 
 /// Apply the user's settings (pushed by the UI on load and on change).
@@ -330,7 +329,7 @@ pub async fn detected_meeting_started(app: EventSink, meeting_id: String, detect
         d.island.pill(Instant::now())
     });
     emit_meeting_prompt(&app);
-    let _ = app.emit("meeting_island", pill);
+    app.emit("meeting_island", pill);
 }
 
 /// "Keep going": this meeting is not ended when its call ends.
@@ -358,7 +357,7 @@ pub fn dismiss_meeting_prompt(app: EventSink) {
         ending
     });
     if !ending {
-        let _ = app.emit("meeting_prompt_hide", ());
+        app.emit("meeting_prompt_hide", ());
     }
 }
 

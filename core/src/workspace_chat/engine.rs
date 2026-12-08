@@ -2,7 +2,6 @@
 //! `AiRuns` with the chat's own model, streams events, and saves only
 //! answered pairs.
 
-use crate::events::Emit;
 use crate::user_error::UserError;
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;

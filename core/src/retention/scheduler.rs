@@ -10,7 +10,6 @@ use crate::events::{Emit, EventSink};
 
 use super::engine::{execute, Env};
 use super::{meeting_has_job, Busy, RetentionSettings, SystemTrash, Totals};
-use crate::state::AppState;
 
 /// After NexQ starts.
 const FIRST_RUN: Duration = Duration::from_secs(5 * 60);
@@ -80,7 +79,7 @@ async fn run_scheduled(app: &EventSink) {
     let handle = app.clone();
     let totals = tokio::task::spawn_blocking(move || run_now(&handle, &settings)).await.unwrap_or_default();
     if !totals.is_empty() {
-        let _ = app.emit(RUN_EVENT, totals);
+        app.emit(RUN_EVENT, totals);
     }
 }
 

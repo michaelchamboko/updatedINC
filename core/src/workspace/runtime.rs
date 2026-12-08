@@ -81,8 +81,8 @@ fn fail_closed(state: &AppState, meeting: Option<&str>, why: &str) -> ScopedCont
     let first = state.material_warned.lock().map(|mut w| w.insert(key)).unwrap_or(false);
     if first {
         if let Some(app) = state.app_handle.get() {
-            use crate::events::{EventSink, emit_payload, Emit};
-            let _ = app.emit(
+            use crate::events::Emit;
+            app.emit(
                 "workspace_material_unavailable",
                 unavailable_payload(meeting),
             );

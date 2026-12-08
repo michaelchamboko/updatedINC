@@ -52,7 +52,6 @@ pub mod notes;
 pub mod private_files;
 
 /// A saved secret by credential id, for building a session's launch.
-
 pub fn saved_secret(id: &str) -> Option<String> {
     crate::credentials::CredentialManager::new().get_key(id).ok().flatten()
 }

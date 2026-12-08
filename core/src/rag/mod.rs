@@ -20,7 +20,6 @@ use crate::db::rag as rag_db;
 use crate::db::DatabaseManager;
 use crate::user_error::UserError;
 use rusqlite::Connection;
-use crate::events::EventSink;
 use uuid::Uuid;
 
 /// Progress event payload emitted during file indexing.

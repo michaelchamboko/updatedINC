@@ -22,7 +22,7 @@ use std::sync::{Mutex, OnceLock};
 
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
-use crate::events::{EventSink, emit_payload, Emit};
+use crate::events::{EventSink, Emit};
 
 use self::fetch::{FetchError, Fetched, Validators};
 pub use self::ics::{Attendee, CalendarEvent, EventShared};
@@ -303,7 +303,7 @@ pub fn start(app: &EventSink) {
         loop {
             if service().has_feeds() {
                 service().refresh().await;
-                let _ = app.emit(UPDATED_EVENT, ());
+                app.emit(UPDATED_EVENT, ());
             }
             tokio::time::sleep(REFRESH_EVERY).await;
         }

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde::Serialize;
-use crate::events::{EventSink, emit_payload};
+use crate::events::EventSink;
 
 use crate::user_error::UserError;
 

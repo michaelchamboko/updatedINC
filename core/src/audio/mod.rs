@@ -829,7 +829,6 @@ pub struct AudioLevel {
 /// 6. Emit "recording_ready" to frontend
 ///
 /// Called via tokio::spawn from end_meeting — does NOT block the IPC response.
-
 pub async fn process_recording(
     wav_path: std::path::PathBuf,
     meeting_id: String,
@@ -837,7 +836,7 @@ pub async fn process_recording(
     db: std::sync::Arc<std::sync::Mutex<crate::db::DatabaseManager>>,
     app: EventSink,
 ) {
-    use crate::events::{EventSink, emit_payload, Emit};
+    use crate::events::Emit;
 
     log::info!(
         "Post-meeting pipeline starting for meeting {} (wav: {}, offset: {}ms)",

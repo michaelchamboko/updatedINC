@@ -316,7 +316,7 @@ mod tests {
             .iter()
             .filter_map(|v| v.as_str())
             .filter(|primary| *primary != "auto" && !primary.is_empty())
-            .map(|s| primary_subtag(s))
+            .map(primary_subtag)
             .collect();
         assert!(codes.len() > 10, "found only {codes:?} in {}", path.display());
         codes

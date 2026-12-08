@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::events::{EventSink, emit_payload, Emit};
+use crate::events::{EventSink, Emit};
 
 use super::cluster::{OnlineConfig, RefineConfig};
 use super::live::{LiveDiarizer, NamesHook};
@@ -56,7 +56,7 @@ pub const MATCH_EVENT: &str = "speaker_person_matched";
 /// lines, so the speakers are its tags.
 fn names_hook(app: &EventSink, meeting_id: &str, in_person: bool, by_tags: bool) -> Arc<NamesHook> {
     let state = crate::state::shared_or_die();
-    let (load_app, id) = (app.clone(), meeting_id.to_string());
+    let (_load_app, id) = (app.clone(), meeting_id.to_string());
     let emit_app = app.clone();
     Arc::new(NamesHook::new(
         LiveNames::new(in_person, by_tags),
@@ -68,7 +68,7 @@ fn names_hook(app: &EventSink, meeting_id: &str, in_person: bool, by_tags: bool)
             memory::live_gallery(db.connection(), &id, in_person).unwrap_or_default()
         }),
         Box::new(move |event: &LiveEvent| {
-            let _ = emit_app.emit(MATCH_EVENT, event);
+            emit_app.emit(MATCH_EVENT, event);
         }),
     ))
 }
@@ -78,7 +78,7 @@ fn names_hook(app: &EventSink, meeting_id: &str, in_person: bool, by_tags: bool)
 pub fn start_for_meeting(app: &EventSink, in_person: bool) -> Option<Arc<LiveDiarizer>> {
     let state = crate::state::shared_or_die();
     let mode = mode_for(state.local_diarization.load(Ordering::Relaxed), state.speaker_memory.load(Ordering::Relaxed))?;
-    let Some(model) = model_path(&state) else {
+    let Some(model) = model_path(state) else {
         if mode == Mode::Labelling {
             crate::stt::emit_stt_debug(app, "warn", "diarize", "Tell speakers apart on this PC is on, but its speaker model is not downloaded: speakers are not told apart.");
         }
@@ -109,7 +109,7 @@ pub fn start_for_meeting(app: &EventSink, in_person: bool) -> Option<Arc<LiveDia
                 // In-person meetings add each new voice as a speaker; online
                 // meetings ignore the event and tell people apart by line tag.
                 let payload = serde_json::json!({ "speaker_id": format!("speaker_{cluster}"), "meeting_id": "" });
-                let _ = announce.emit("speaker_detected", &payload);
+                announce.emit("speaker_detected", &payload);
                 log::info!("Speaker detection: a new voice (speaker {})", cluster + 1);
             }),
             names,
@@ -125,12 +125,12 @@ pub fn start_for_meeting(app: &EventSink, in_person: bool) -> Option<Arc<LiveDia
 /// Starts the worker that hears the microphone of an online meeting, when speaker memory is on and the
 /// model is there: it only collects voiceprints, to learn the user's own voice after the meeting. It names no
 /// one and shows nothing. Never started for an in-person meeting.
-pub fn start_you_for_meeting(app: &EventSink) -> Option<Arc<LiveDiarizer>> {
+pub fn start_you_for_meeting(_app: &EventSink) -> Option<Arc<LiveDiarizer>> {
     let state = crate::state::shared_or_die();
     if !state.speaker_memory.load(Ordering::Relaxed) {
         return None;
     }
-    let model = model_path(&state)?;
+    let model = model_path(state)?;
     let meeting_id = state.live_meeting.lock().ok().and_then(|m| m.as_ref().map(|m| m.id.clone())).unwrap_or_default();
     if let Ok(mut slot) = state.live_you_diarizer.lock() {
         match slot.as_ref() {
@@ -234,11 +234,11 @@ pub fn after_meeting(app: &EventSink, meeting_id: &str) {
             let (job_app, job_meeting) = (app.clone(), meeting_id.clone());
             let learned = tokio::task::spawn_blocking(move || learn_you(&job_app, &job_meeting, &you_history, &remote_speech)).await.unwrap_or(false);
             if learned {
-                let _ = app.emit(crate::events::PEOPLE_EVENT, serde_json::json!({}));
+                app.emit(crate::events::PEOPLE_EVENT, serde_json::json!({}));
             }
         }
         if changed {
-            let _ = app.emit("meeting_speakers_updated", serde_json::json!({ "meeting_id": meeting_id }));
+            app.emit("meeting_speakers_updated", serde_json::json!({ "meeting_id": meeting_id }));
         }
     });
 }

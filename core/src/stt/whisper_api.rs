@@ -6,7 +6,7 @@
 // Parses the JSON response for transcription text and emits TranscriptResults.
 
 use async_trait::async_trait;
-use crate::events::{Emit, EventSink};
+use crate::events::EventSink;
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

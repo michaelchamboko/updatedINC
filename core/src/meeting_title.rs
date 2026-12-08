@@ -8,7 +8,7 @@
 
 use rusqlite::{params, Connection};
 use serde::Serialize;
-use crate::events::{EventSink, emit_payload, Emit};
+use crate::events::{EventSink, Emit};
 
 use crate::ai_runs::{AiPurpose, AiRunError, AiRunRequest, ModelSelection};
 use crate::state::AppState;
@@ -289,7 +289,7 @@ pub async fn suggest(
     if !applied {
         return Ok(None);
     }
-    let _ = app.emit(TITLE_EVENT, TitleChanged { meeting_id: meeting_id.to_string(), title: title.clone() });
+    app.emit(TITLE_EVENT, TitleChanged { meeting_id: meeting_id.to_string(), title: title.clone() });
     Ok(Some(title))
 }
 

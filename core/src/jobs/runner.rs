@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use crate::events::{EventSink, emit_payload, Emit};
+use crate::events::{EventSink, Emit};
 use tokio::runtime::Handle;
 use tokio::sync::Notify;
 
@@ -79,7 +79,7 @@ impl ImportHost for AppHost {
     }
 
     fn inventory(&self) -> Inventory {
-        providers::inventory(&self.state())
+        providers::inventory(self.state())
     }
 
     fn vocabulary(&self, workspace_id: Option<&str>) -> Vec<String> {
@@ -151,7 +151,7 @@ impl RetranscribeHost for AppHost {
     }
 
     fn version_saved(&self, meeting_id: &str, version_id: &str) {
-        let _ = self.app.emit("transcript_versions_changed", serde_json::json!({ "meeting_id": meeting_id }));
+        self.app.emit("transcript_versions_changed", serde_json::json!({ "meeting_id": meeting_id }));
         // With "Tell speakers apart on this PC" on, a transcript without speakers is given them (it stays unused like the new one).
         self.find_speakers_after(meeting_id, Some(version_id));
     }
@@ -168,7 +168,7 @@ impl SpeakersHost for AppHost {
 
     fn embedder(&self) -> Result<Box<dyn crate::diarize::pipeline::Embed>, crate::user_error::UserError> {
         use crate::user_error::UserError;
-        let model = crate::diarize::session::model_path(&self.state()).ok_or_else(|| UserError::new("speakers.noModel"))?;
+        let model = crate::diarize::session::model_path(self.state()).ok_or_else(|| UserError::new("speakers.noModel"))?;
         let embedder = crate::diarize::embedder::SpeakerEmbedder::load(&model).map_err(|e| UserError::because("speakers.modelFailed", e))?;
         Ok(Box::new(embedder))
     }
@@ -188,18 +188,18 @@ impl SpeakersHost for AppHost {
     fn finished(&self, outcome: &crate::diarize::past::Outcome) {
         let payload = serde_json::json!({ "meeting_id": outcome.meeting_id });
         if outcome.kind == crate::diarize::past::Kind::NewVersion {
-            let _ = self.app.emit("transcript_versions_changed", &payload);
+            self.app.emit("transcript_versions_changed", &payload);
             if outcome.active {
                 // Search and the AI read the transcript in use: they read this one now.
-                crate::db::transcript_ops::reindex(&self.state(), &outcome.meeting_id);
+                crate::db::transcript_ops::reindex(self.state(), &outcome.meeting_id);
             }
         }
-        let _ = self.app.emit("meeting_speakers_updated", &payload);
+        self.app.emit("meeting_speakers_updated", &payload);
         if outcome.recognize {
             // The People list counts the meetings of each person.
-            let _ = self.app.emit(crate::events::PEOPLE_EVENT, serde_json::json!({}));
+            self.app.emit(crate::events::PEOPLE_EVENT, serde_json::json!({}));
         }
-        let _ = self.app.emit(crate::diarize::past::EVENT, outcome);
+        self.app.emit(crate::diarize::past::EVENT, outcome);
     }
 }
 
@@ -208,7 +208,7 @@ impl AppHost {
     /// "Tell speakers apart on this PC" is on, its model is on this PC, and the transcript has no speakers.
     fn find_speakers_after(&self, meeting_id: &str, base_version: Option<&str>) {
         let state = self.state();
-        if !state.local_diarization.load(Ordering::Relaxed) || crate::diarize::session::model_path(&state).is_none() {
+        if !state.local_diarization.load(Ordering::Relaxed) || crate::diarize::session::model_path(state).is_none() {
             return;
         }
         let Some(runner) = global() else { return };
@@ -253,7 +253,7 @@ pub fn attach(app: &EventSink) {
             Arc::new(db),
             Arc::new(move || live_flag.load(Ordering::SeqCst)),
             Arc::new(move |view| {
-                let _ = emitter.emit(PROGRESS_EVENT, view);
+                emitter.emit(PROGRESS_EVENT, view);
             }),
             handler,
         ));

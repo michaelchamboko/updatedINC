@@ -135,7 +135,7 @@ pub fn attach(app: &EventSink) {
             let app3 = app2.clone();
             tokio::task::spawn_blocking(move || {
                 let state = crate::state::shared_or_die();
-                if let Err(e) = ensure_indexer(&app3, &state) {
+                if let Err(e) = ensure_indexer(&app3, state) {
                     log::warn!("Couldn't start the search indexer: {e}");
                 }
             });
@@ -151,7 +151,7 @@ pub fn attach(app: &EventSink) {
     tokio::spawn(async move {
         tokio::time::sleep(START_DELAY).await;
         let state = crate::state::shared_or_die();
-        if let Err(e) = ensure_indexer(&app, &state) {
+        if let Err(e) = ensure_indexer(&app, state) {
             log::warn!("Couldn't start the search indexer: {e}");
         }
     });

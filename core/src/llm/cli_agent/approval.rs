@@ -679,7 +679,7 @@ impl WorkspaceApprovals {
 
     /// Emit through the app's events (`workspace_chat_approval`, `..._closed`, `..._refused`).
     pub fn install_app(&self, app: EventSink) {
-        use crate::events::{EventSink, emit_payload};
+        
         self.set_emitter(Arc::new(move |notice| {
             let (event, payload) = notice_payload(&notice);
             crate::events::emit_payload(&app, event, payload);

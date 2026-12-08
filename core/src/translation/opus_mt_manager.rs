@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde::Serialize;
-use crate::events::{EventSink, emit_payload, Emit};
+use crate::events::{EventSink, Emit};
 
 use super::opus_mt_registry::{self, OpusMtModelDefinition};
 use crate::stt::local_engines::downloader::DownloadProgress;
@@ -167,7 +167,7 @@ impl OpusMtManager {
                 } else {
                     0.0
                 };
-                let _ = app_handle.emit(
+                app_handle.emit(
                     "model_download_progress",
                     &DownloadProgress {
                         engine: "opus_mt".to_string(),
@@ -262,7 +262,7 @@ impl OpusMtManager {
             }
 
             log::info!("OPUS-MT model downloaded: {}", model_id_str);
-            let _ = app_handle.emit(
+            app_handle.emit(
                 "model_download_progress",
                 &DownloadProgress {
                     engine: "opus_mt".to_string(),
@@ -358,7 +358,7 @@ async fn download_single_file(
 /// Emit an error status event with the error message.
 fn emit_error(app_handle: &EventSink, model_id: &str, msg: &str) {
     log::error!("OPUS-MT download error for {}: {}", model_id, msg);
-    let _ = app_handle.emit(
+    app_handle.emit(
         "model_download_progress",
         &DownloadProgress {
             engine: "opus_mt".to_string(),

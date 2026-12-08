@@ -31,7 +31,6 @@ use crate::llm::provider::{
     CompletionStats, GenerationParams, LLMError, LLMMessage, LLMProvider, ModelInfo,
     StreamUsage, TokenSink,
 };
-use crate::state::AppState;
 use crate::user_error::UserError;
 use std::sync::Arc;
 use std::time::Instant;

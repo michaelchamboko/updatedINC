@@ -7,13 +7,12 @@ use crate::live_runtime::db::LiveDb;
 use crate::live_runtime::cheapest::{cheapest, CheapestInput};
 use crate::live_runtime::llm::AiRunsFactory;
 use crate::live_runtime::llm::CheapestResolver;
-use crate::live_runtime::{Deps, Emitter, GenerationSeam, LiveRuntimes};
+use crate::live_runtime::{Deps, GenerationSeam, LiveRuntimes};
 use crate::llm::cli_agent::manager::{SessionKey, SessionScope, Tier};
 use crate::state::AppState;
-use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use crate::events::{EventSink, emit_payload};
+use crate::events::EventSink;
 
 // EventSink already implements Emitter (see events.rs).
 

@@ -580,8 +580,7 @@ mod tests {
             let (mut writer, mut reader) = test_client(port);
             writeln!(
                 writer,
-                "{}",
-                r#"{"id":1,"verb":"handshake","params":{"protocol":1,"client":"nexq-ui","client_version":"0.1.0"}}"#
+                "{{\"id\":1,\"verb\":\"handshake\",\"params\":{{\"protocol\":1,\"client\":\"nexq-ui\",\"client_version\":\"0.1.0\"}}}}"
             )
             .unwrap();
             let hs = read_json_line(&mut reader);
@@ -594,13 +593,13 @@ mod tests {
             assert_eq!(evt["event"], "probe");
             assert_eq!(evt["payload"]["n"], 7);
 
-            writeln!(writer, "{}", r#"{"id":2,"verb":"ping"}"#).unwrap();
+            writeln!(writer, "{{\"id\":2,\"verb\":\"ping\"}}").unwrap();
             let pong = read_json_line(&mut reader);
             assert_eq!(pong["id"], 2);
             assert_eq!(pong["ok"], true);
             assert_eq!(pong["result"]["pong"], true);
 
-            writeln!(writer, "{}", r#"{"id":3,"verb":"ping"}"#).unwrap();
+            writeln!(writer, "{{\"id\":3,\"verb\":\"ping\"}}").unwrap();
             let again = read_json_line(&mut reader);
             assert_eq!(again["id"], 3);
             assert_eq!(again["ok"], true);
@@ -631,7 +630,7 @@ mod tests {
 
         let client = std::thread::spawn(move || {
             let (mut writer, mut reader) = test_client(port);
-            writeln!(writer, "{}", r#"{"id":1,"verb":"ping"}"#).unwrap();
+            writeln!(writer, "{{\"id\":1,\"verb\":\"ping\"}}").unwrap();
             let pong = read_json_line(&mut reader);
             assert_eq!(pong["ok"], true);
             // Hang up mid-conversation.

@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use crate::events::{EventSink, emit_payload, Emit};
+use crate::events::{EventSink, Emit};
 
 use action_config::AllActionConfigs;
 use context_builder::ContextBuilder;
@@ -358,7 +358,7 @@ impl IntelligenceEngine {
             .unwrap_or_default();
 
         // Emit stream start with actual prompt data
-        let _ = app_handle.emit(
+        app_handle.emit(
             "llm_stream_start",
             crate::llm::provider::StreamStartPayload {
                 mode: mode.to_string(),

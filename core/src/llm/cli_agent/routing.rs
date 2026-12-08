@@ -1259,7 +1259,7 @@ pub fn segments_from_json(json: &str, start_ms: i64) -> Vec<Seg> {
 /// [`rate_limit_backoff`] first, a usage cap the full [`RATE_LIMIT_BACKOFF`]) and
 /// mark it healthy again once it is installed and logged in (OpenCode: and has a
 /// model picked for each tier), so requests switch back to it.
-pub async fn run_health_probe(app: EventSink) {
+pub async fn run_health_probe(_app: EventSink) {
     
     let mut tick = tokio::time::interval(HEALTH_PROBE_INTERVAL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1268,7 +1268,7 @@ pub async fn run_health_probe(app: EventSink) {
         let Some(state) = crate::state::shared() else {
             continue;
         };
-        let Some(kind) = active_cli_kind(&state) else { continue };
+        let Some(kind) = active_cli_kind(state) else { continue };
         if !state.claude_health.probe_due_for(Instant::now(), kind) {
             continue;
         }

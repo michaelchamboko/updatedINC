@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use crate::events::EventSink;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
 
