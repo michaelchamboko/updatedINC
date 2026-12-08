@@ -22,6 +22,7 @@ pub mod jobs;
 pub mod retranscribe;
 pub mod logging;
 pub mod events;
+pub mod facade;
 pub mod rag;
 pub mod sources;
 pub mod live_brief;
