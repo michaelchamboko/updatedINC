@@ -35,6 +35,7 @@ class FakeSidecar:
         self._meeting_title: str = ""
         self._meeting_workspace_id: str | None = None
         self._meeting_start_time: str = ""
+        self._segment_counter = 0
 
     def start(self) -> None:
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -76,6 +77,42 @@ class FakeSidecar:
     def set_handler(self, verb: str, handler: Handler) -> None:
         """Answer `verb` with `handler(params) -> result` instead of unknown_verb."""
         self._handlers[verb] = handler
+
+    def push_you_segment(
+        self,
+        text: str,
+        timestamp_ms: int,
+        *,
+        is_final: bool = False,
+        confidence: float = 1.0,
+        segment_id: str | None = None,
+    ) -> bool:
+        """Push one You (mic) transcript segment — the fixture path, no live mic.
+
+        Mirrors the Facade seam: emits `transcript_update` (partial) or
+        `transcript_final` with the golden `segment` shape while a Meeting is
+        active. Returns False (and emits nothing) when no meeting is active.
+        """
+        if self._meeting_id is None:
+            return False
+        self._segment_counter += 1
+        if segment_id is None:
+            segment_id = f"seg-{self._segment_counter}"
+        event = "transcript_final" if is_final else "transcript_update"
+        self.emit(
+            event,
+            {
+                "segment": {
+                    "id": segment_id,
+                    "text": text,
+                    "speaker": "You",
+                    "timestamp_ms": timestamp_ms,
+                    "is_final": is_final,
+                    "confidence": confidence,
+                }
+            },
+        )
+        return True
 
     def emit(self, event: str, payload: Any = None) -> None:
         """Push one typed event to every connected client."""

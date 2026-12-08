@@ -258,6 +258,113 @@ def test_them_source_failure_surfaces_as_typed_event(fake_sidecar: FakeSidecar) 
         assert e.payload["note"] == "Per-app audio requires Windows 11"
 
 
+# --- T18: You (mic) STT segment events ---
+
+
+def test_you_fixture_segments_produce_visible_segment_events(
+    fake_sidecar: FakeSidecar,
+) -> None:
+    from nexq_ui.facade import TranscriptSegment
+
+    with FacadeClient(fake_sidecar.port) as client:
+        events = _collect_events(client)
+        started = client.start_meeting(title="T")
+        assert started["meeting_id"]
+        # Fixture path: push mic segments without a live mic.
+        assert fake_sidecar.push_you_segment("Hello", 1200, is_final=False, confidence=0.92)
+        assert fake_sidecar.push_you_segment(
+            "Hello there", 2400, is_final=True, confidence=0.88, segment_id="seg-2"
+        )
+        for _ in range(50):
+            if len(events) >= 7:  # 5 capture + 2 transcript
+                break
+            time.sleep(0.05)
+
+        transcripts = [
+            e for e in events if e.event in ("transcript_update", "transcript_final")
+        ]
+        assert len(transcripts) == 2, f"got {len(transcripts)} transcript events"
+        assert transcripts[0].event == "transcript_update"
+        assert transcripts[1].event == "transcript_final"
+
+        partial = TranscriptSegment.from_payload(transcripts[0].payload)
+        assert partial == TranscriptSegment(
+            id="seg-1",
+            text="Hello",
+            speaker="You",
+            timestamp_ms=1200,
+            is_final=False,
+            confidence=0.92,
+        )
+        final = TranscriptSegment.from_payload(transcripts[1].payload)
+        assert final == TranscriptSegment(
+            id="seg-2",
+            text="Hello there",
+            speaker="You",
+            timestamp_ms=2400,
+            is_final=True,
+            confidence=0.88,
+        )
+
+
+def test_partial_and_final_segments_are_distinguishable(
+    fake_sidecar: FakeSidecar,
+) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        events = _collect_events(client)
+        client.start_meeting(title="T")
+        fake_sidecar.push_you_segment("half a li", 100, is_final=False)
+        fake_sidecar.push_you_segment("half a line", 200, is_final=True)
+        for _ in range(50):
+            transcripts = [
+                e for e in events if e.event in ("transcript_update", "transcript_final")
+            ]
+            if len(transcripts) >= 2:
+                break
+            time.sleep(0.05)
+        transcripts = [
+            e for e in events if e.event in ("transcript_update", "transcript_final")
+        ]
+        assert [e.event for e in transcripts] == [
+            "transcript_update",
+            "transcript_final",
+        ]
+        assert transcripts[0].payload["segment"]["is_final"] is False
+        assert transcripts[1].payload["segment"]["is_final"] is True
+
+
+def test_segments_without_an_active_meeting_are_dropped(
+    fake_sidecar: FakeSidecar,
+) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        events = _collect_events(client)
+        assert fake_sidecar.push_you_segment("Hello", 1200) is False
+        client.ping()
+        assert not any(
+            e.event.startswith("transcript_") for e in events
+        ), "no meeting, no segment events"
+
+
+def test_transcript_event_matches_the_golden_shape(fake_sidecar: FakeSidecar) -> None:
+    from tests.test_facade_protocol import load_golden
+
+    with FacadeClient(fake_sidecar.port) as client:
+        events = _collect_events(client)
+        client.start_meeting(title="T")
+        fake_sidecar.push_you_segment(
+            "Hello", 1200, is_final=False, confidence=0.92, segment_id="seg-1"
+        )
+        for _ in range(50):
+            if any(e.event == "transcript_update" for e in events):
+                break
+            time.sleep(0.05)
+        update = next(e for e in events if e.event == "transcript_update")
+        golden = load_golden("facade_event_transcript_update")
+        assert update.to_line() and update == Event(
+            event=golden["event"], payload=golden["payload"]
+        )
+
+
 def test_typed_models_parse_event_payloads(fake_sidecar: FakeSidecar) -> None:
     from nexq_ui.facade import AudioCaptureStatus, ThemSourceStatus
 

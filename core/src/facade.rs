@@ -7,6 +7,8 @@
 use crate::audio::capture_supervisor::{CaptureSide, CaptureState, CaptureStatus};
 use crate::audio::per_app::ThemSourceStatus;
 use crate::events::{Emit, EventEmit};
+use crate::stt::provider::TranscriptResult;
+use crate::stt::{emit_segment, TranscriptSegmentPayload};
 use crate::state::{MeetingSession, MeetingStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -102,6 +104,25 @@ impl SideOutcome {
 
     pub fn failed(device: &str, message: &str) -> Self {
         Self { device: device.into(), ok: false, message: message.into() }
+    }
+}
+
+/// Speaker side of a transcript segment — the golden `speaker` values
+/// (contracts/fixtures/facade_event_transcript_*.json). Shared by You (T18)
+/// and Them (T19); this ticket's seam only feeds mic speech (You).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpeakerSide {
+    You,
+    Them,
+}
+
+impl SpeakerSide {
+    /// The golden wire value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SpeakerSide::You => "You",
+            SpeakerSide::Them => "Them",
+        }
     }
 }
 
@@ -202,6 +223,8 @@ pub struct Facade {
     events: PendingEvents,
     /// Capture readiness at the meeting seam.
     capture: CaptureMachine,
+    /// Counter for generated segment ids (`seg-1`, `seg-2`, ...).
+    segment_counter: u64,
 }
 
 impl Default for Facade {
@@ -218,6 +241,7 @@ impl Facade {
             meeting: None,
             events: PendingEvents::default(),
             capture: CaptureMachine::new(),
+            segment_counter: 0,
         }
     }
 
@@ -428,6 +452,46 @@ impl Facade {
                 error: None,
             },
         }
+    }
+
+    /// One STT segment at the meeting seam: maps it to the golden `segment`
+    /// shape and emits `transcript_update` (partial) or `transcript_final`
+    /// through the event bus — the same emission path as the STT router.
+    ///
+    /// `speaker` is the golden side. T18 feeds mic speech as
+    /// [`SpeakerSide::You`]; T19 reuses this seam for [`SpeakerSide::Them`].
+    /// Returns false (and emits nothing) when no meeting is active.
+    ///
+    /// Fixture path: tests push synthetic [`TranscriptResult`]s here — no live
+    /// mic required. The live mic pipeline uses the same seam.
+    pub fn push_segment(&mut self, speaker: SpeakerSide, result: TranscriptResult) -> bool {
+        if !self
+            .meeting
+            .as_ref()
+            .is_some_and(|m| m.status == MeetingStatus::Active)
+        {
+            return false;
+        }
+        self.segment_counter += 1;
+        let id = result
+            .segment_id
+            .clone()
+            .unwrap_or_else(|| format!("seg-{}", self.segment_counter));
+        // Map the STT result to the golden segment shape (six fields, speaker
+        // side from the seam); STT-internal extras stay on the STT path.
+        let segment = TranscriptSegmentPayload {
+            id,
+            text: result.text,
+            speaker: speaker.as_str().to_string(),
+            speaker_id: None,
+            speaker_tag: None,
+            timestamp_ms: result.timestamp_ms,
+            is_final: result.is_final,
+            confidence: result.confidence,
+            turn: None,
+        };
+        emit_segment(&self.events, segment);
+        true
     }
 
     /// Read JSON lines from `input` until EOF, write one response line each.
@@ -1463,5 +1527,155 @@ mod tests {
                 }
             }
         }
+    }
+    // --- T18: You (mic) STT segment events ---
+
+    /// A synthetic STT segment (the fixture path: no live mic).
+    fn stt_speech(text: &str, is_final: bool, timestamp_ms: u64, confidence: f32) -> TranscriptResult {
+        TranscriptResult {
+            text: text.into(),
+            is_final,
+            confidence,
+            timestamp_ms,
+            speaker: Some("User".into()),
+            language: None,
+            segment_id: None,
+            duration_ms: None,
+            speaker_tag: None,
+            turn: None,
+        }
+    }
+
+    /// A Facade with an active meeting and its capture events discarded.
+    fn facade_with_meeting() -> Facade {
+        let mut facade = Facade::new();
+        facade
+            .handle_line(r#"{"id":"m1","verb":"start_meeting"}"#)
+            .unwrap();
+        facade.take_events(); // discard capture status events
+        facade
+    }
+
+    #[test]
+    fn you_fixture_segments_produce_visible_segment_events() {
+        let mut facade = facade_with_meeting();
+        assert!(facade.push_segment(SpeakerSide::You, stt_speech("Hello", false, 1200, 0.92)));
+        assert!(facade.push_segment(SpeakerSide::You, stt_speech("Hello there", true, 2400, 0.88)));
+
+        let events = facade.take_events();
+        assert_eq!(events.len(), 2, "one event per segment");
+
+        let partial = &events[0];
+        assert_eq!(partial.event, "transcript_update");
+        let seg = &partial.payload["segment"];
+        assert_eq!(seg["speaker"], "You");
+        assert_eq!(seg["text"], "Hello");
+        assert_eq!(seg["timestamp_ms"], 1200);
+        assert_eq!(seg["is_final"], false);
+
+        let final_ = &events[1];
+        assert_eq!(final_.event, "transcript_final");
+        let seg = &final_.payload["segment"];
+        assert_eq!(seg["speaker"], "You");
+        assert_eq!(seg["text"], "Hello there");
+        assert_eq!(seg["timestamp_ms"], 2400);
+        assert_eq!(seg["is_final"], true);
+    }
+
+    #[test]
+    fn partial_and_final_segments_are_distinguishable() {
+        let mut facade = facade_with_meeting();
+        facade.push_segment(SpeakerSide::You, stt_speech("half a li", false, 100, 0.5));
+        facade.push_segment(SpeakerSide::You, stt_speech("half a line", true, 200, 0.9));
+
+        let events = facade.take_events();
+        assert_eq!(events[0].event, "transcript_update", "partial -> transcript_update");
+        assert_eq!(events[0].payload["segment"]["is_final"], false);
+        assert_eq!(events[1].event, "transcript_final", "final -> transcript_final");
+        assert_eq!(events[1].payload["segment"]["is_final"], true);
+    }
+
+    #[test]
+    fn segments_without_an_active_meeting_are_dropped() {
+        let mut facade = Facade::new();
+        assert!(!facade.push_segment(SpeakerSide::You, stt_speech("Hello", false, 1200, 0.9)));
+        assert!(facade.take_events().is_empty(), "no meeting, no segment events");
+
+        // Also after the meeting stopped.
+        let mut facade = facade_with_meeting();
+        let out = facade.handle_line(r#"{"id":"m2","verb":"stop_meeting"}"#).unwrap();
+        assert_eq!(parse(&out)["ok"], true);
+        facade.take_events();
+        assert!(!facade.push_segment(SpeakerSide::You, stt_speech("Hello", true, 1200, 0.9)));
+        assert!(facade.take_events().is_empty(), "stopped meeting, no segment events");
+    }
+
+    #[test]
+    fn generated_segment_ids_count_up() {
+        let mut facade = facade_with_meeting();
+        facade.push_segment(SpeakerSide::You, stt_speech("one", false, 0, 0.5));
+        facade.push_segment(SpeakerSide::You, stt_speech("two", true, 1, 0.5));
+        let events = facade.take_events();
+        assert_eq!(events[0].payload["segment"]["id"], "seg-1");
+        assert_eq!(events[1].payload["segment"]["id"], "seg-2");
+    }
+
+    #[test]
+    fn a_supplied_segment_id_is_kept() {
+        let mut facade = facade_with_meeting();
+        let mut result = stt_speech("Hello", false, 1200, 0.92);
+        result.segment_id = Some("seg-1".into());
+        facade.push_segment(SpeakerSide::You, result);
+        assert_eq!(facade.take_events()[0].payload["segment"]["id"], "seg-1");
+    }
+
+    #[test]
+    fn you_partial_segment_matches_the_transcript_update_golden() {
+        let golden = crate::contract::read("facade_event_transcript_update");
+        let mut facade = facade_with_meeting();
+        let mut result = stt_speech("Hello", false, 1200, 0.92);
+        result.segment_id = Some("seg-1".into());
+        assert!(facade.push_segment(SpeakerSide::You, result));
+
+        let events = facade.take_events();
+        assert_eq!(events.len(), 1);
+        let emitted = serde_json::to_value(&events[0]).unwrap();
+        // Confidence travels as f32 on the STT path: compare at that precision.
+        let mut expected = golden.clone();
+        expected["payload"]["segment"]["confidence"] =
+            json!(golden["payload"]["segment"]["confidence"].as_f64().unwrap() as f32);
+        assert_eq!(
+            emitted, expected,
+            "emit-exact against facade_event_transcript_update.json"
+        );
+    }
+
+    #[test]
+    fn you_segment_payload_carries_exactly_the_golden_keys() {
+        let golden = crate::contract::read("facade_event_transcript_update");
+        let golden_keys: std::collections::HashSet<&str> = golden["payload"]["segment"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|k| k.as_str())
+            .collect();
+        assert_eq!(
+            golden_keys,
+            ["confidence", "id", "is_final", "speaker", "text", "timestamp_ms"]
+                .into_iter()
+                .collect::<std::collections::HashSet<_>>(),
+            "golden shape is the six segment fields"
+        );
+
+        let mut facade = facade_with_meeting();
+        facade.push_segment(SpeakerSide::You, stt_speech("Hello", false, 1200, 0.92));
+        let events = facade.take_events();
+        let keys: std::collections::HashSet<&str> = events[0].payload["segment"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|k| k.as_str())
+            .collect();
+        assert_eq!(keys, golden_keys, "emission matches the golden keys exactly");
     }
 }

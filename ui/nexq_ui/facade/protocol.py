@@ -138,6 +138,36 @@ class ThemSourceStatus:
         )
 
 
+@dataclass(frozen=True)
+class TranscriptSegment:
+    """The ``segment`` of a ``transcript_update`` / ``transcript_final`` event."""
+
+    id: str
+    text: str
+    speaker: str
+    """``You`` (mic) or ``Them`` (system audio)."""
+    timestamp_ms: int
+    is_final: bool
+    """False for a partial (``transcript_update``), True once settled (``transcript_final``)."""
+    confidence: float
+
+    @classmethod
+    def from_value(cls, value: dict[str, Any]) -> TranscriptSegment:
+        return cls(
+            id=str(value["id"]),
+            text=str(value["text"]),
+            speaker=str(value["speaker"]),
+            timestamp_ms=int(value["timestamp_ms"]),
+            is_final=bool(value["is_final"]),
+            confidence=float(value["confidence"]),
+        )
+
+    @classmethod
+    def from_payload(cls, payload: dict[str, Any]) -> TranscriptSegment:
+        """Parse the event payload ``{"segment": {...}}``."""
+        return cls.from_value(payload["segment"])
+
+
 def _opt_str(value: Any) -> str | None:
     return str(value) if value is not None else None
 

@@ -231,6 +231,34 @@ def test_audio_capture_status_model_parses_golden() -> None:
     assert status.message == ""
 
 
+def test_transcript_segment_model_parses_both_goldens() -> None:
+    from nexq_ui.facade import TranscriptSegment
+
+    update = load_golden("facade_event_transcript_update")
+    assert update["event"] == "transcript_update"
+    seg = TranscriptSegment.from_payload(update["payload"])
+    assert seg == TranscriptSegment(
+        id="seg-1",
+        text="Hello",
+        speaker="You",
+        timestamp_ms=1200,
+        is_final=False,
+        confidence=0.92,
+    )
+
+    final = load_golden("facade_event_transcript_final")
+    assert final["event"] == "transcript_final"
+    seg = TranscriptSegment.from_payload(final["payload"])
+    assert seg == TranscriptSegment(
+        id="seg-2",
+        text="Hello there",
+        speaker="Them",
+        timestamp_ms=2400,
+        is_final=True,
+        confidence=0.88,
+    )
+
+
 def test_them_source_status_model_parses_golden() -> None:
     from nexq_ui.facade import ThemSourceStatus
 

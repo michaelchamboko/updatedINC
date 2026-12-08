@@ -29,7 +29,7 @@ pub mod vad;
 mod eval_harness;
 
 use provider::{STTProvider, STTProviderType, TranscriptResult};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use crate::events::EventSink;
 use tokio::sync::mpsc;
 
@@ -109,28 +109,46 @@ pub fn emit_stt_debug_ex(
     crate::events::emit_payload(bus, "stt_debug", &payload);
 }
 
-/// IPC event payload for transcript updates.
-#[derive(Debug, Clone, Serialize)]
-struct TranscriptEventPayload {
-    segment: TranscriptSegmentPayload,
+/// IPC event payload for transcript updates (`transcript_update` / `transcript_final`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TranscriptEventPayload {
+    pub segment: TranscriptSegmentPayload,
 }
 
-/// Mirrors the frontend TranscriptSegment type from types.ts.
-#[derive(Debug, Clone, Serialize)]
-struct TranscriptSegmentPayload {
-    id: String,
-    text: String,
-    speaker: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    speaker_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    speaker_tag: Option<String>,
-    timestamp_ms: u64,
-    is_final: bool,
-    confidence: f32,
+/// The `segment` of a transcript event. Core fields are the golden Facade shape
+/// (contracts/fixtures/facade_event_transcript_*.json); optional extras only
+/// travel when a provider reports them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TranscriptSegmentPayload {
+    pub id: String,
+    pub text: String,
+    pub speaker: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_tag: Option<String>,
+    pub timestamp_ms: u64,
+    pub is_final: bool,
+    pub confidence: f32,
     /// The provider's turn signal ("eager_end", "resumed", "end"), if any.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    turn: Option<provider::TurnSignal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<provider::TurnSignal>,
+}
+
+/// The event name one segment is published under.
+pub fn segment_event_name(is_final: bool) -> &'static str {
+    if is_final {
+        "transcript_final"
+    } else {
+        "transcript_update"
+    }
+}
+
+/// Publish one transcript segment — the one emission path for STT results and
+/// the Facade meeting seam (T18 You, T19 Them).
+pub fn emit_segment(bus: &dyn crate::events::EventEmit, segment: TranscriptSegmentPayload) {
+    let event_name = segment_event_name(segment.is_final);
+    crate::events::emit_payload(bus, event_name, &TranscriptEventPayload { segment });
 }
 
 /// Routes audio chunks to the active STT provider and emits IPC events.
@@ -383,16 +401,8 @@ impl STTRouter {
                     turn: result.turn,
                 };
 
-                let payload = TranscriptEventPayload { segment };
-
                 if let Some(bus) = events.as_deref() {
-                    let event_name = if result.is_final {
-                        "transcript_final"
-                    } else {
-                        "transcript_update"
-                    };
-
-                    crate::events::emit_payload(bus, event_name, &payload);
+                    emit_segment(bus, segment);
                 }
             }
 
@@ -717,6 +727,42 @@ mod tests {
     fn router_lines_carry_the_turn_signal_only_when_there_is_one() {
         assert_eq!(payload(Some(provider::TurnSignal::End))["turn"], "end");
         assert!(payload(None).get("turn").is_none());
+    }
+
+    #[test]
+    fn emit_segment_picks_the_event_name_from_is_final() {
+        let bus = crate::events::NullEvents;
+        assert_eq!(segment_event_name(false), "transcript_update");
+        assert_eq!(segment_event_name(true), "transcript_final");
+        // Smoke: the shared path takes either kind of segment.
+        emit_segment(&bus, TranscriptSegmentPayload {
+            id: "seg_1".into(),
+            text: "hi".into(),
+            speaker: "You".into(),
+            speaker_id: None,
+            speaker_tag: None,
+            timestamp_ms: 0,
+            is_final: false,
+            confidence: 1.0,
+            turn: None,
+        });
+    }
+
+    #[test]
+    fn transcript_payloads_serialise_exactly_as_the_transcript_goldens() {
+        // The shared shape (T18 You / T19 Them): both goldens fit one payload
+        // type and serialise back byte-for-byte in shape and value.
+        for name in ["facade_event_transcript_update", "facade_event_transcript_final"] {
+            let golden = crate::contract::read(name);
+            let segment: TranscriptSegmentPayload =
+                serde_json::from_value(golden["payload"]["segment"].clone())
+                    .unwrap_or_else(|e| panic!("{name}: segment does not fit TranscriptSegmentPayload: {e}"));
+            // to_string uses f32-aware float formatting (confidence is f32),
+            // matching the golden text exactly.
+            let wire = serde_json::to_string(&TranscriptEventPayload { segment }).unwrap();
+            let back: serde_json::Value = serde_json::from_str(&wire).unwrap();
+            assert_eq!(back, golden["payload"], "{name}: payload drifted from its golden");
+        }
     }
 
     #[tokio::test]

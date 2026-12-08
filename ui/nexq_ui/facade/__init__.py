@@ -12,6 +12,7 @@ from nexq_ui.facade.protocol import (
     Request,
     Response,
     ThemSourceStatus,
+    TranscriptSegment,
     parse_line,
 )
 
@@ -28,5 +29,6 @@ __all__ = [
     "Request",
     "Response",
     "ThemSourceStatus",
+    "TranscriptSegment",
     "parse_line",
 ]
