@@ -83,7 +83,7 @@ Do not run `npm run release`; releases are cut by maintainers (see [CONTRIBUTING
 
 - **Frontend:** tests sit next to the code as `*.test.ts` / `*.test.tsx` and use Vitest, jsdom and Testing Library. Global setup is in `src/test/setup.ts`. Tauri APIs are not available in jsdom, so mock `src/lib/ipc.ts` or `@tauri-apps/api` in tests.
 - **Backend:** unit tests are `#[cfg(test)]` modules inside the Rust files. Recorded protocol fixtures for the Claude CLI provider live in `core/src/llm/cli_agent/fixtures/`.
-- **CI** (`.github/workflows/ci.yml`) runs `cargo check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --lib` in `core/` on Windows, and `cargo check` plus `cargo test --lib` on macOS and Linux, for every pull request. A failed step fails the workflow.
+- **CI** (`.github/workflows/ci.yml`) runs `cargo check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --lib` in `core/` on Windows, `pytest` and `pyright` in `ui/` on Windows, and `cargo check` plus `cargo test --lib` on macOS and Linux, for every pull request. A failed step fails the workflow.
 - **Secret Service on Linux:** the credential backend has a round-trip test against a real keyring, skipped by default. Run it with `dbus-run-session -- sh -c 'echo | gnome-keyring-daemon --unlock && cargo test --lib secret_service_round_trip -- --ignored'`.
 - **Manual testing:** audio and STT behavior depends on real devices. For changes there, test with an actual call (or any audio playing for "Them") and say in the PR which providers and devices you used. Demo mode (scripted scenarios in `src/demo/`) is handy for UI work without a live meeting.
 
