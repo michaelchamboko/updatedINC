@@ -152,8 +152,9 @@ fn read_varint<R: Read>(reader: &mut R) -> std::io::Result<Option<u64>> {
 }
 
 /// Most protobuf fields read from one message. Real graphs hold tens of thousands (nodes and
-/// weights); this only stops a crafted file from keeping the loop busy for long.
-const MAX_FIELDS: u32 = 4_000_000;
+/// weights); this only stops a crafted file from keeping the loop busy for long — a flood of
+/// fields must end well under a second, not seconds of debug-mode reads.
+const MAX_FIELDS: u32 = 250_000;
 /// Most graph inputs kept, and the largest `ValueInfoProto` read into memory.
 const MAX_INPUTS: usize = 100_000;
 const MAX_VALUE_INFO_BYTES: u64 = 1 << 20;
