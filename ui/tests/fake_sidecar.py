@@ -82,12 +82,33 @@ class FakeSidecar:
         self,
         text: str,
         timestamp_ms: int,
+        *args: Any,
+        **kwargs: Any,
+    ) -> bool:
+        """Push one You (mic) transcript segment — the fixture path, no live mic."""
+        return self.push_segment("You", text, timestamp_ms, *args, **kwargs)
+
+    def push_them_segment(
+        self,
+        text: str,
+        timestamp_ms: int,
+        *args: Any,
+        **kwargs: Any,
+    ) -> bool:
+        """Push one Them (system/call audio) transcript segment — no live capture."""
+        return self.push_segment("Them", text, timestamp_ms, *args, **kwargs)
+
+    def push_segment(
+        self,
+        speaker: str,
+        text: str,
+        timestamp_ms: int,
         *,
         is_final: bool = False,
         confidence: float = 1.0,
         segment_id: str | None = None,
     ) -> bool:
-        """Push one You (mic) transcript segment — the fixture path, no live mic.
+        """Push one transcript segment for `speaker` (You or Them).
 
         Mirrors the Facade seam: emits `transcript_update` (partial) or
         `transcript_final` with the golden `segment` shape while a Meeting is
@@ -105,7 +126,7 @@ class FakeSidecar:
                 "segment": {
                     "id": segment_id,
                     "text": text,
-                    "speaker": "You",
+                    "speaker": speaker,
                     "timestamp_ms": timestamp_ms,
                     "is_final": is_final,
                     "confidence": confidence,

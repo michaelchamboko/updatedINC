@@ -109,7 +109,7 @@ impl SideOutcome {
 
 /// Speaker side of a transcript segment — the golden `speaker` values
 /// (contracts/fixtures/facade_event_transcript_*.json). Shared by You (T18)
-/// and Them (T19); this ticket's seam only feeds mic speech (You).
+/// and Them (T19) at the [`Facade::push_segment`] seam.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpeakerSide {
     You,
@@ -458,12 +458,13 @@ impl Facade {
     /// shape and emits `transcript_update` (partial) or `transcript_final`
     /// through the event bus — the same emission path as the STT router.
     ///
-    /// `speaker` is the golden side. T18 feeds mic speech as
-    /// [`SpeakerSide::You`]; T19 reuses this seam for [`SpeakerSide::Them`].
+    /// `speaker` is the golden side: [`SpeakerSide::You`] for mic speech,
+    /// [`SpeakerSide::Them`] for system/call audio. The two streams are
+    /// independent — one side's stall never blocks the other.
     /// Returns false (and emits nothing) when no meeting is active.
     ///
     /// Fixture path: tests push synthetic [`TranscriptResult`]s here — no live
-    /// mic required. The live mic pipeline uses the same seam.
+    /// mic or system capture required. The live pipelines use the same seam.
     pub fn push_segment(&mut self, speaker: SpeakerSide, result: TranscriptResult) -> bool {
         if !self
             .meeting
@@ -1546,6 +1547,13 @@ mod tests {
         }
     }
 
+    /// A synthetic Them (system/call audio) segment.
+    fn them_speech(text: &str, is_final: bool, timestamp_ms: u64, confidence: f32) -> TranscriptResult {
+        let mut result = stt_speech(text, is_final, timestamp_ms, confidence);
+        result.speaker = Some("Them".into());
+        result
+    }
+
     /// A Facade with an active meeting and its capture events discarded.
     fn facade_with_meeting() -> Facade {
         let mut facade = Facade::new();
@@ -1677,5 +1685,125 @@ mod tests {
             .map(|k| k.as_str())
             .collect();
         assert_eq!(keys, golden_keys, "emission matches the golden keys exactly");
+    }
+
+    // --- T19: Them (system) STT segment events ---
+
+    #[test]
+    fn them_fixture_segments_produce_visible_segment_events() {
+        let mut facade = facade_with_meeting();
+        assert!(facade.push_segment(SpeakerSide::Them, them_speech("We ship", false, 300, 0.7)));
+        assert!(facade.push_segment(SpeakerSide::Them, them_speech("We ship on Friday", true, 900, 0.8)));
+
+        let events = facade.take_events();
+        assert_eq!(events.len(), 2, "one event per segment");
+
+        let partial = &events[0];
+        assert_eq!(partial.event, "transcript_update");
+        let seg = &partial.payload["segment"];
+        assert_eq!(seg["speaker"], "Them");
+        assert_eq!(seg["text"], "We ship");
+        assert_eq!(seg["timestamp_ms"], 300);
+        assert_eq!(seg["is_final"], false);
+
+        let final_ = &events[1];
+        assert_eq!(final_.event, "transcript_final");
+        let seg = &final_.payload["segment"];
+        assert_eq!(seg["speaker"], "Them");
+        assert_eq!(seg["text"], "We ship on Friday");
+        assert_eq!(seg["timestamp_ms"], 900);
+        assert_eq!(seg["is_final"], true);
+    }
+
+    #[test]
+    fn them_segments_are_dropped_without_an_active_meeting() {
+        let mut facade = Facade::new();
+        assert!(!facade.push_segment(SpeakerSide::Them, them_speech("Hi", true, 0, 0.5)));
+        assert!(facade.take_events().is_empty(), "no meeting, no Them segment events");
+    }
+
+    #[test]
+    fn you_and_them_streams_stay_independent_when_interleaved() {
+        let mut facade = facade_with_meeting();
+        assert!(facade.push_segment(SpeakerSide::You, stt_speech("Hello", false, 100, 0.9)));
+        assert!(facade.push_segment(SpeakerSide::Them, them_speech("We ship", false, 200, 0.8)));
+        assert!(facade.push_segment(SpeakerSide::You, stt_speech("Hello there", true, 300, 0.9)));
+        assert!(facade.push_segment(SpeakerSide::Them, them_speech("We ship on Friday", true, 400, 0.8)));
+
+        let events = facade.take_events();
+        assert_eq!(events.len(), 4, "no segment dropped across the two streams");
+        let got: Vec<(&str, &str, u64)> = events
+            .iter()
+            .map(|e| {
+                (
+                    e.payload["segment"]["speaker"].as_str().unwrap(),
+                    e.payload["segment"]["text"].as_str().unwrap(),
+                    e.payload["segment"]["timestamp_ms"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("You", "Hello", 100),
+                ("Them", "We ship", 200),
+                ("You", "Hello there", 300),
+                ("Them", "We ship on Friday", 400),
+            ],
+            "each segment keeps its own side, text, and timing (no cross-attribution)"
+        );
+    }
+
+    #[test]
+    fn one_sides_stall_does_not_block_the_other() {
+        let mut facade = facade_with_meeting();
+        // You stalls after one partial; Them keeps streaming.
+        facade.push_segment(SpeakerSide::You, stt_speech("half a", false, 100, 0.5));
+        assert!(facade.push_segment(SpeakerSide::Them, them_speech("We ship", false, 200, 0.8)));
+        assert!(facade.push_segment(SpeakerSide::Them, them_speech("We ship on Friday", true, 300, 0.8)));
+        // You resumes; Them has ended.
+        assert!(facade.push_segment(SpeakerSide::You, stt_speech("half a line", true, 400, 0.9)));
+
+        let events = facade.take_events();
+        let got: Vec<(&str, &str)> = events
+            .iter()
+            .map(|e| {
+                (
+                    e.payload["segment"]["speaker"].as_str().unwrap(),
+                    e.payload["segment"]["text"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("You", "half a"),
+                ("Them", "We ship"),
+                ("Them", "We ship on Friday"),
+                ("You", "half a line"),
+            ],
+            "a stalled side neither blocks nor absorbs the other stream"
+        );
+    }
+
+    #[test]
+    fn them_final_segment_matches_the_transcript_final_golden() {
+        let golden = crate::contract::read("facade_event_transcript_final");
+        let mut facade = facade_with_meeting();
+        let mut result = them_speech("Hello there", true, 2400, 0.88);
+        result.segment_id = Some("seg-2".into());
+        assert!(facade.push_segment(SpeakerSide::Them, result));
+
+        let events = facade.take_events();
+        assert_eq!(events.len(), 1);
+        let emitted = serde_json::to_value(&events[0]).unwrap();
+        // Confidence travels as f32 on the STT path: compare at that precision.
+        let mut expected = golden.clone();
+        expected["payload"]["segment"]["confidence"] =
+            json!(golden["payload"]["segment"]["confidence"].as_f64().unwrap() as f32);
+        assert_eq!(
+            emitted, expected,
+            "emit-exact against facade_event_transcript_final.json"
+        );
     }
 }

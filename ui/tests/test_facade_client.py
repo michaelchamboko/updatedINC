@@ -383,3 +383,122 @@ def test_typed_models_parse_event_payloads(fake_sidecar: FakeSidecar) -> None:
     them = [ThemSourceStatus.from_value(e.payload) for e in events if e.event == "them_source_status"]
     assert them[0].mode == "all"
     assert them[0].app_name is None
+
+
+# --- T19: Them (system) STT segment events ---
+
+
+def test_them_fixture_segments_produce_visible_segment_events(
+    fake_sidecar: FakeSidecar,
+) -> None:
+    from nexq_ui.facade import TranscriptSegment
+
+    with FacadeClient(fake_sidecar.port) as client:
+        events = _collect_events(client)
+        started = client.start_meeting(title="T")
+        assert started["meeting_id"]
+        # Fixture path: push system/call audio segments without live capture.
+        assert fake_sidecar.push_them_segment("We ship", 300, is_final=False, confidence=0.7)
+        assert fake_sidecar.push_them_segment(
+            "We ship on Friday", 900, is_final=True, confidence=0.8, segment_id="seg-2"
+        )
+        for _ in range(50):
+            transcripts = [
+                e for e in events if e.event in ("transcript_update", "transcript_final")
+            ]
+            if len(transcripts) >= 2:
+                break
+            time.sleep(0.05)
+
+        transcripts = [
+            e for e in events if e.event in ("transcript_update", "transcript_final")
+        ]
+        assert len(transcripts) == 2, f"got {len(transcripts)} transcript events"
+        partial = TranscriptSegment.from_payload(transcripts[0].payload)
+        assert partial == TranscriptSegment(
+            id="seg-1",
+            text="We ship",
+            speaker="Them",
+            timestamp_ms=300,
+            is_final=False,
+            confidence=0.7,
+        )
+        final = TranscriptSegment.from_payload(transcripts[1].payload)
+        assert final == TranscriptSegment(
+            id="seg-2",
+            text="We ship on Friday",
+            speaker="Them",
+            timestamp_ms=900,
+            is_final=True,
+            confidence=0.8,
+        )
+
+
+def test_you_and_them_streams_stay_independent_when_interleaved(
+    fake_sidecar: FakeSidecar,
+) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        events = _collect_events(client)
+        client.start_meeting(title="T")
+        assert fake_sidecar.push_you_segment("Hello", 100, is_final=False)
+        assert fake_sidecar.push_them_segment("We ship", 200, is_final=False)
+        assert fake_sidecar.push_you_segment("Hello there", 300, is_final=True)
+        assert fake_sidecar.push_them_segment("We ship on Friday", 400, is_final=True)
+        for _ in range(50):
+            transcripts = [
+                e for e in events if e.event in ("transcript_update", "transcript_final")
+            ]
+            if len(transcripts) >= 4:
+                break
+            time.sleep(0.05)
+
+        transcripts = [
+            e for e in events if e.event in ("transcript_update", "transcript_final")
+        ]
+        assert len(transcripts) == 4, "no segment dropped across the two streams"
+        got = [
+            (
+                e.payload["segment"]["speaker"],
+                e.payload["segment"]["text"],
+                e.payload["segment"]["timestamp_ms"],
+            )
+            for e in transcripts
+        ]
+        assert got == [
+            ("You", "Hello", 100),
+            ("Them", "We ship", 200),
+            ("You", "Hello there", 300),
+            ("Them", "We ship on Friday", 400),
+        ], "each segment keeps its own side, text, and timing (no cross-attribution)"
+
+
+def test_them_final_segment_matches_the_transcript_final_golden(
+    fake_sidecar: FakeSidecar,
+) -> None:
+    from tests.test_facade_protocol import load_golden
+
+    with FacadeClient(fake_sidecar.port) as client:
+        events = _collect_events(client)
+        client.start_meeting(title="T")
+        fake_sidecar.push_them_segment(
+            "Hello there", 2400, is_final=True, confidence=0.88, segment_id="seg-2"
+        )
+        for _ in range(50):
+            if any(e.event == "transcript_final" for e in events):
+                break
+            time.sleep(0.05)
+        final = next(e for e in events if e.event == "transcript_final")
+        golden = load_golden("facade_event_transcript_final")
+        assert final == Event(event=golden["event"], payload=golden["payload"])
+
+
+def test_them_segments_without_an_active_meeting_are_dropped(
+    fake_sidecar: FakeSidecar,
+) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        events = _collect_events(client)
+        assert fake_sidecar.push_them_segment("We ship", 300) is False
+        client.ping()
+        assert not any(
+            e.event.startswith("transcript_") for e in events
+        ), "no meeting, no Them segment events"
