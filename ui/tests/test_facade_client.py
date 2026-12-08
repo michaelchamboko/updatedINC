@@ -502,3 +502,101 @@ def test_them_segments_without_an_active_meeting_are_dropped(
         assert not any(
             e.event.startswith("transcript_") for e in events
         ), "no meeting, no Them segment events"
+
+
+# --- T20: Per-stream mute and STT connection status ---
+
+
+def test_set_mute_applies_per_side(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        result = client.set_mute("you", True)
+        assert result == {"side": "you", "muted": True}
+        result = client.set_mute("them", True)
+        assert result == {"side": "them", "muted": True}
+        result = client.set_mute("you", False)
+        assert result == {"side": "you", "muted": False}
+
+
+def test_set_mute_rejects_a_missing_or_unknown_side(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        try:
+            client.request("set_mute", {"muted": True})
+        except FacadeError as err:
+            assert err.code == "bad_request"
+        else:
+            raise AssertionError("missing side must fail")
+        try:
+            client.set_mute("room", True)
+        except FacadeError as err:
+            assert err.code == "invalid_side"
+        else:
+            raise AssertionError("unknown side must fail")
+
+
+def test_a_muted_side_stops_emitting_transcript_segments(
+    fake_sidecar: FakeSidecar,
+) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        events = _collect_events(client)
+        client.start_meeting(title="T")
+        client.set_mute("you", True)
+        assert fake_sidecar.push_you_segment("skipped", 100) is False
+        assert fake_sidecar.push_them_segment("We ship", 200) is True
+        for _ in range(50):
+            if any(e.event.startswith("transcript_") for e in events):
+                break
+            time.sleep(0.05)
+        transcripts = [e for e in events if e.event.startswith("transcript_")]
+        assert len(transcripts) == 1, "only the unmuted side emits"
+        assert transcripts[0].payload["segment"]["speaker"] == "Them"
+
+
+def test_unmute_resumes_transcript_segments(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        events = _collect_events(client)
+        client.start_meeting(title="T")
+        client.set_mute("them", True)
+        assert fake_sidecar.push_them_segment("skipped", 100) is False
+        client.set_mute("them", False)
+        assert fake_sidecar.push_them_segment("back", 200, is_final=True) is True
+        for _ in range(50):
+            if any(e.event == "transcript_final" for e in events):
+                break
+            time.sleep(0.05)
+        final = next(e for e in events if e.event == "transcript_final")
+        assert final.payload["segment"]["text"] == "back"
+
+
+def test_stt_connection_status_events_include_the_side_and_state(
+    fake_sidecar: FakeSidecar,
+) -> None:
+    from nexq_ui.facade import SttConnectionStatus
+
+    with FacadeClient(fake_sidecar.port) as client:
+        events = _collect_events(client)
+        client.start_meeting(title="T")
+        for _ in range(50):
+            if sum(1 for e in events if e.event == "stt_connection_status") >= 2:
+                break
+            time.sleep(0.05)
+        status = [
+            SttConnectionStatus.from_value(e.payload)
+            for e in events
+            if e.event == "stt_connection_status"
+        ]
+        assert len(status) >= 2
+        sides = {s.side for s in status}
+        assert sides == {"you", "them"}
+        assert all(s.state == "connected" for s in status[:2])
+
+
+def test_stt_connection_status_model_parses_golden() -> None:
+    from nexq_ui.facade import SttConnectionStatus
+    from tests.test_facade_protocol import load_golden
+
+    golden = load_golden("facade_event_stt_connection_status")
+    status = SttConnectionStatus.from_value(golden["payload"])
+    assert status.side == "you"
+    assert status.provider == "deepgram"
+    assert status.state == "connected"
+    assert status.message == ""

@@ -212,6 +212,113 @@ impl CaptureMachine {
     }
 }
 
+/// STT provider connection state at the Facade seam (the golden `state` values
+/// of `stt_connection_status`). Live provider wiring lands in T23; until then
+/// this is the CaptureMachine-style stand-in the status indicators read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SttState {
+    Connecting,
+    Connected,
+    Disconnected,
+    Error,
+    Paused,
+}
+
+/// STT connection health per side.
+///
+/// Emits `stt_connection_status` at every transition through the
+/// [`EventEmit`] bus, so a disconnect is an event — never a silent log.
+/// Sides stay independent: one stream's failure never poisons the other.
+#[derive(Debug, Clone)]
+pub struct SttStatusMachine {
+    you: SttState,
+    them: SttState,
+    you_provider: String,
+    them_provider: String,
+}
+
+impl Default for SttStatusMachine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SttStatusMachine {
+    pub fn new() -> Self {
+        Self {
+            you: SttState::Disconnected,
+            them: SttState::Disconnected,
+            you_provider: String::new(),
+            them_provider: String::new(),
+        }
+    }
+
+    /// The live connection state per side.
+    pub fn state(&self) -> (SttState, SttState) {
+        (self.you, self.them)
+    }
+
+    /// Report both sides connected at meeting start (provider names until T23
+    /// are empty; live pipelines overwrite them as they come up).
+    pub fn start(&mut self, events: &dyn EventEmit) {
+        self.you = SttState::Connected;
+        self.them = SttState::Connected;
+        self.emit(events, CaptureSide::You, SttState::Connected, &self.you_provider, "");
+        self.emit(events, CaptureSide::Them, SttState::Connected, &self.them_provider, "");
+    }
+
+    /// Report both sides disconnected at meeting stop.
+    pub fn stop(&mut self, events: &dyn EventEmit) {
+        self.you = SttState::Disconnected;
+        self.them = SttState::Disconnected;
+        self.emit(events, CaptureSide::You, SttState::Disconnected, &self.you_provider, "");
+        self.emit(events, CaptureSide::Them, SttState::Disconnected, &self.them_provider, "");
+    }
+
+    /// Report one side's connection state (a disconnect, an error, a recovery).
+    /// Failures must land here as events, not logs.
+    pub fn report(
+        &mut self,
+        events: &dyn EventEmit,
+        side: CaptureSide,
+        state: SttState,
+        provider: &str,
+        message: &str,
+    ) {
+        match side {
+            CaptureSide::You => {
+                self.you = state;
+                self.you_provider = provider.to_string();
+            }
+            CaptureSide::Them => {
+                self.them = state;
+                self.them_provider = provider.to_string();
+            }
+        }
+        self.emit(events, side, state, provider, message);
+    }
+
+    fn emit(
+        &self,
+        events: &dyn EventEmit,
+        side: CaptureSide,
+        state: SttState,
+        provider: &str,
+        message: &str,
+    ) {
+        events.emit(
+            "stt_connection_status",
+            json!({
+                "side": side,
+                "provider": provider,
+                "state": state,
+                "message": message,
+            }),
+        );
+    }
+}
+
 /// One Facade connection's state (session identity after handshake, Meeting session).
 #[derive(Debug, Clone)]
 pub struct Facade {
@@ -223,6 +330,11 @@ pub struct Facade {
     events: PendingEvents,
     /// Capture readiness at the meeting seam.
     capture: CaptureMachine,
+    /// STT connection health per side.
+    stt: SttStatusMachine,
+    /// Per-stream mute: a muted side stops emitting transcript segments.
+    you_muted: bool,
+    them_muted: bool,
     /// Counter for generated segment ids (`seg-1`, `seg-2`, ...).
     segment_counter: u64,
 }
@@ -241,6 +353,9 @@ impl Facade {
             meeting: None,
             events: PendingEvents::default(),
             capture: CaptureMachine::new(),
+            stt: SttStatusMachine::new(),
+            you_muted: false,
+            them_muted: false,
             segment_counter: 0,
         }
     }
@@ -258,6 +373,32 @@ impl Facade {
     /// The capture readiness machine (test inspection).
     pub fn capture(&self) -> &CaptureMachine {
         &self.capture
+    }
+
+    /// The STT connection health machine (test inspection).
+    pub fn stt(&self) -> &SttStatusMachine {
+        &self.stt
+    }
+
+    /// Whether a side is muted (test inspection).
+    pub fn is_muted(&self, speaker: SpeakerSide) -> bool {
+        match speaker {
+            SpeakerSide::You => self.you_muted,
+            SpeakerSide::Them => self.them_muted,
+        }
+    }
+
+    /// Report one side's STT connection state as a `stt_connection_status`
+    /// event (live pipelines and tests use the same seam). Failures land here
+    /// as events, never as silent logs.
+    pub fn report_stt_status(
+        &mut self,
+        side: CaptureSide,
+        state: SttState,
+        provider: &str,
+        message: &str,
+    ) {
+        self.stt.report(&self.events, side, state, provider, message);
     }
 
     /// The Meeting session record, if any (kept after stop for inspection).
@@ -304,6 +445,7 @@ impl Facade {
             "start_meeting" => self.start_meeting(id, &params),
             "stop_meeting" => self.stop_meeting(id, &params),
             "meeting_status" => self.meeting_status(id),
+            "set_mute" => self.set_mute(id, &params),
             "" => error_response(id, "bad_request", "missing verb"),
             other => error_response(id, "unknown_verb", &format!("unknown verb: {other}")),
         }
@@ -383,6 +525,8 @@ impl Facade {
         );
         self.capture
             .report_them_source(&self.events, ThemSourceStatus::all("all", None));
+        // STT health at the meeting seam: both sides connected (T23 wires real providers).
+        self.stt.start(&self.events);
         Response {
             id,
             ok: true,
@@ -416,6 +560,8 @@ impl Facade {
         }
         // Capture stop seam: readiness events show capture stopped.
         self.capture.stop(&self.events);
+        // STT health: both sides disconnected for the session that just ended.
+        self.stt.stop(&self.events);
         let meeting_id = session.id.clone();
         let end_time = now_rfc3339();
         session.finalize(end_time.clone());
@@ -454,6 +600,39 @@ impl Facade {
         }
     }
 
+    /// `set_mute`: mute or unmute one stream (`side` is `you` or `them`).
+    /// Mute is per-stream — the other side keeps emitting segments.
+    /// Matches contracts/fixtures/facade_request_set_mute.json and
+    /// facade_response_set_mute.json (`side` / `muted`).
+    fn set_mute(&mut self, id: Value, params: &Value) -> Response {
+        let Some(side) = params.get("side").and_then(Value::as_str) else {
+            return error_response(id, "bad_request", "missing side");
+        };
+        let speaker = match side {
+            "you" => SpeakerSide::You,
+            "them" => SpeakerSide::Them,
+            other => {
+                return error_response(id, "invalid_side", &format!("unknown side: {other}"))
+            }
+        };
+        let Some(muted) = params.get("muted").and_then(Value::as_bool) else {
+            return error_response(id, "bad_request", "missing muted");
+        };
+        match speaker {
+            SpeakerSide::You => self.you_muted = muted,
+            SpeakerSide::Them => self.them_muted = muted,
+        }
+        Response {
+            id,
+            ok: true,
+            result: Some(json!({
+                "side": side,
+                "muted": muted,
+            })),
+            error: None,
+        }
+    }
+
     /// One STT segment at the meeting seam: maps it to the golden `segment`
     /// shape and emits `transcript_update` (partial) or `transcript_final`
     /// through the event bus — the same emission path as the STT router.
@@ -461,7 +640,8 @@ impl Facade {
     /// `speaker` is the golden side: [`SpeakerSide::You`] for mic speech,
     /// [`SpeakerSide::Them`] for system/call audio. The two streams are
     /// independent — one side's stall never blocks the other.
-    /// Returns false (and emits nothing) when no meeting is active.
+    /// Returns false (and emits nothing) when no meeting is active or the
+    /// side is muted.
     ///
     /// Fixture path: tests push synthetic [`TranscriptResult`]s here — no live
     /// mic or system capture required. The live pipelines use the same seam.
@@ -471,6 +651,11 @@ impl Facade {
             .as_ref()
             .is_some_and(|m| m.status == MeetingStatus::Active)
         {
+            return false;
+        }
+        // Per-stream mute: a muted side stops emitting transcript segments.
+        // The other side is untouched (dual-stream independence).
+        if self.is_muted(speaker) {
             return false;
         }
         self.segment_counter += 1;
@@ -1806,4 +1991,190 @@ mod tests {
             "emit-exact against facade_event_transcript_final.json"
         );
     }
+
+    // --- T20: Per-stream mute and STT connection status ---
+
+    #[test]
+    fn set_mute_mutes_you_and_returns_the_golden_shape() {
+        let mut facade = Facade::new();
+        let golden_req = crate::contract::read("facade_request_set_mute");
+        let out = facade
+            .handle_line(&serde_json::to_string(&golden_req).unwrap())
+            .expect("set_mute answers");
+        let golden = crate::contract::read("facade_response_set_mute");
+        assert_eq!(parse(&out), golden, "set_mute response drifted from its golden");
+        assert!(facade.is_muted(SpeakerSide::You));
+        assert!(!facade.is_muted(SpeakerSide::Them), "mute is per side");
+    }
+
+    #[test]
+    fn set_mute_applies_per_side() {
+        let mut facade = Facade::new();
+        let out = facade
+            .handle_line(r#"{"id":"u1","verb":"set_mute","params":{"side":"them","muted":true}}"#)
+            .unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["result"]["side"], "them");
+        assert_eq!(value["result"]["muted"], true);
+        assert!(facade.is_muted(SpeakerSide::Them));
+        assert!(!facade.is_muted(SpeakerSide::You), "muting Them leaves You alone");
+
+        let out = facade
+            .handle_line(r#"{"id":"u2","verb":"set_mute","params":{"side":"them","muted":false}}"#)
+            .unwrap();
+        assert_eq!(parse(&out)["result"]["muted"], false);
+        assert!(!facade.is_muted(SpeakerSide::Them));
+    }
+
+    #[test]
+    fn set_mute_rejects_a_missing_or_unknown_side() {
+        let mut facade = Facade::new();
+        let out = facade
+            .handle_line(r#"{"id":"u1","verb":"set_mute","params":{"muted":true}}"#)
+            .unwrap();
+        assert_eq!(parse(&out)["error"]["code"], "bad_request");
+
+        let out = facade
+            .handle_line(r#"{"id":"u2","verb":"set_mute","params":{"side":"room","muted":true}}"#)
+            .unwrap();
+        assert_eq!(parse(&out)["error"]["code"], "invalid_side");
+    }
+
+    #[test]
+    fn a_muted_side_stops_emitting_transcript_segments() {
+        let mut facade = facade_with_meeting();
+        assert!(facade.push_segment(SpeakerSide::You, stt_speech("Hello", false, 100, 0.9)));
+        facade.take_events();
+
+        facade
+            .handle_line(r#"{"id":"u1","verb":"set_mute","params":{"side":"you","muted":true}}"#)
+            .unwrap();
+        facade.take_events();
+
+        assert!(!facade.push_segment(SpeakerSide::You, stt_speech("Hello there", true, 200, 0.9)));
+        assert!(facade.take_events().is_empty(), "muted You emits nothing");
+    }
+
+    #[test]
+    fn unmute_resumes_transcript_segments() {
+        let mut facade = facade_with_meeting();
+        facade
+            .handle_line(r#"{"id":"u1","verb":"set_mute","params":{"side":"you","muted":true}}"#)
+            .unwrap();
+        facade.take_events();
+        assert!(!facade.push_segment(SpeakerSide::You, stt_speech("skipped", true, 100, 0.5)));
+
+        facade
+            .handle_line(r#"{"id":"u2","verb":"set_mute","params":{"side":"you","muted":false}}"#)
+            .unwrap();
+        facade.take_events();
+        assert!(facade.push_segment(SpeakerSide::You, stt_speech("back", true, 200, 0.9)));
+        let events = facade.take_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].payload["segment"]["text"], "back");
+    }
+
+    #[test]
+    fn muting_one_side_leaves_the_other_streaming() {
+        let mut facade = facade_with_meeting();
+        facade
+            .handle_line(r#"{"id":"u1","verb":"set_mute","params":{"side":"you","muted":true}}"#)
+            .unwrap();
+        facade.take_events();
+
+        assert!(!facade.push_segment(SpeakerSide::You, stt_speech("skipped", true, 100, 0.5)));
+        assert!(facade.push_segment(SpeakerSide::Them, them_speech("We ship", false, 200, 0.8)));
+        assert!(facade.push_segment(SpeakerSide::Them, them_speech("We ship on Friday", true, 300, 0.8)));
+
+        let events = facade.take_events();
+        let got: Vec<&str> = events
+            .iter()
+            .map(|e| e.payload["segment"]["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(got, ["We ship", "We ship on Friday"], "Them keeps working while You is muted");
+    }
+
+    #[test]
+    fn stt_connection_status_events_include_the_side_and_state() {
+        let mut facade = Facade::new();
+        facade
+            .handle_line(r#"{"id":"m1","verb":"start_meeting"}"#)
+            .unwrap();
+        let events = facade.take_events();
+        let status: Vec<_> = events
+            .iter()
+            .filter(|e| e.event == "stt_connection_status")
+            .collect();
+        assert_eq!(status.len(), 2, "one event per side at start");
+        for e in &status {
+            let obj = e.payload.as_object().unwrap();
+            assert!(obj.contains_key("side"), "payload carries side");
+            assert!(obj.contains_key("state"), "payload carries state");
+            assert!(obj.contains_key("provider"), "payload carries provider");
+            assert!(obj.contains_key("message"), "payload carries message");
+            assert_eq!(obj["state"], "connected");
+        }
+        let sides: std::collections::HashSet<&str> = status
+            .iter()
+            .map(|e| e.payload["side"].as_str().unwrap())
+            .collect();
+        assert_eq!(sides, ["you", "them"].into_iter().collect());
+    }
+
+    #[test]
+    fn stt_disconnect_is_an_event_not_a_silent_log() {
+        let mut facade = facade_with_meeting();
+        facade.take_events();
+        facade.report_stt_status(
+            CaptureSide::You,
+            SttState::Error,
+            "deepgram",
+            "socket closed",
+        );
+        let events = facade.take_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event, "stt_connection_status");
+        assert_eq!(events[0].payload["side"], "you");
+        assert_eq!(events[0].payload["state"], "error");
+        assert_eq!(events[0].payload["message"], "socket closed");
+        // Them is untouched.
+        assert_eq!(facade.stt().state(), (SttState::Error, SttState::Connected));
+    }
+
+    #[test]
+    fn stt_connection_status_matches_the_golden() {
+        let golden = crate::contract::read("facade_event_stt_connection_status");
+        let mut facade = Facade::new();
+        facade.report_stt_status(CaptureSide::You, SttState::Connected, "deepgram", "");
+        let events = facade.take_events();
+        assert_eq!(events.len(), 1);
+        let emitted = serde_json::to_value(&events[0]).unwrap();
+        assert_eq!(
+            emitted, golden,
+            "emit-exact against facade_event_stt_connection_status.json"
+        );
+    }
+
+    #[test]
+    fn meeting_stop_reports_both_stt_sides_disconnected() {
+        let mut facade = facade_with_meeting();
+        facade
+            .handle_line(r#"{"id":"m2","verb":"stop_meeting"}"#)
+            .unwrap();
+        let events = facade.take_events();
+        let status: Vec<_> = events
+            .iter()
+            .filter(|e| e.event == "stt_connection_status")
+            .collect();
+        assert_eq!(status.len(), 2);
+        for e in status {
+            assert_eq!(e.payload["state"], "disconnected");
+        }
+        assert_eq!(
+            facade.stt().state(),
+            (SttState::Disconnected, SttState::Disconnected)
+        );
+    }
+
 }

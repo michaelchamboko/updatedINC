@@ -104,6 +104,10 @@ class FacadeClient:
         """Idle vs active Meeting; returns {meeting_id, state}."""
         return self.request("meeting_status")
 
+    def set_mute(self, side: str, muted: bool) -> Any:
+        """Mute or unmute one stream (``you`` or ``them``); returns {side, muted}."""
+        return self.request("set_mute", {"side": side, "muted": muted})
+
     def request(
         self, verb: str, params: dict[str, Any] | None = None, timeout: float | None = None
     ) -> Any:

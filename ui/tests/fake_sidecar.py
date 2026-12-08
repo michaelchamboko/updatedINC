@@ -36,6 +36,8 @@ class FakeSidecar:
         self._meeting_workspace_id: str | None = None
         self._meeting_start_time: str = ""
         self._segment_counter = 0
+        self._you_muted = False
+        self._them_muted = False
 
     def start(self) -> None:
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -133,6 +135,10 @@ class FakeSidecar:
         active. Returns False (and emits nothing) when no meeting is active.
         """
         if self._meeting_id is None:
+            return False
+        if speaker == "You" and self._you_muted:
+            return False
+        if speaker == "Them" and self._them_muted:
             return False
         self._segment_counter += 1
         if segment_id is None:
@@ -234,6 +240,8 @@ class FakeSidecar:
             return self._stop_meeting(id_, params)
         if verb == "meeting_status":
             return self._meeting_status(id_)
+        if verb == "set_mute":
+            return self._set_mute(id_, params)
         if verb == "":
             return _fail(id_, "bad_request", "missing verb").to_line()
         handler = self._handlers.get(verb)
@@ -315,6 +323,11 @@ class FakeSidecar:
                 "meeting_only": False,
             },
         )
+        for side in ("you", "them"):
+            self.emit(
+                "stt_connection_status",
+                {"side": side, "provider": "", "state": "connected", "message": ""},
+            )
 
     def _emit_capture_stop(self) -> None:
         """Mirror the Facade seam: capture stopped."""
@@ -322,6 +335,11 @@ class FakeSidecar:
             self.emit(
                 "audio_capture_status",
                 {"side": side, "state": "stopped", "device": device, "message": ""},
+            )
+        for side in ("you", "them"):
+            self.emit(
+                "stt_connection_status",
+                {"side": side, "provider": "", "state": "disconnected", "message": ""},
             )
 
     def _meeting_status(self, id_: Any) -> str:
@@ -334,6 +352,22 @@ class FakeSidecar:
             ok=True,
             result={"meeting_id": self._meeting_id, "state": "active"},
         ).to_line()
+
+    def _set_mute(self, id_: Any, params: dict[str, Any]) -> str:
+        """Mute or unmute one stream; mirrors core/src/facade.rs::set_mute."""
+        side = params.get("side")
+        if not isinstance(side, str):
+            return _fail(id_, "bad_request", "missing side").to_line()
+        if side not in ("you", "them"):
+            return _fail(id_, "invalid_side", f"unknown side: {side}").to_line()
+        muted = params.get("muted")
+        if not isinstance(muted, bool):
+            return _fail(id_, "bad_request", "missing muted").to_line()
+        if side == "you":
+            self._you_muted = muted
+        else:
+            self._them_muted = muted
+        return Response(id=id_, ok=True, result={"side": side, "muted": muted}).to_line()
 
     def _handshake(self, id_: Any, params: dict[str, Any]) -> str:
         asked = params.get("protocol")

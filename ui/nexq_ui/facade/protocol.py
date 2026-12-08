@@ -168,6 +168,27 @@ class TranscriptSegment:
         return cls.from_value(payload["segment"])
 
 
+@dataclass(frozen=True)
+class SttConnectionStatus:
+    """Payload of a ``stt_connection_status`` event."""
+
+    side: str
+    """``you`` (mic) or ``them`` (system audio)."""
+    provider: str
+    state: str
+    """``connecting`` | ``connected`` | ``disconnected`` | ``error`` | ``paused``."""
+    message: str
+
+    @classmethod
+    def from_value(cls, value: dict[str, Any]) -> SttConnectionStatus:
+        return cls(
+            side=str(value["side"]),
+            provider=str(value.get("provider", "")),
+            state=str(value["state"]),
+            message=str(value.get("message", "")),
+        )
+
+
 def _opt_str(value: Any) -> str | None:
     return str(value) if value is not None else None
 
