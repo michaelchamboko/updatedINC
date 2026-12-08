@@ -20,7 +20,7 @@ const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
 /// A client request: one JSON object per line.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Request {
-    pub id: String,
+    pub id: Value,
     pub verb: String,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub params: Value,
@@ -36,7 +36,7 @@ pub struct ErrorBody {
 /// Response to one request; echoes `id`. Exactly one of `result` / `error`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Response {
-    pub id: String,
+    pub id: Value,
     pub ok: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<Value>,
@@ -51,13 +51,15 @@ pub struct Event {
     pub payload: Value,
 }
 
-/// Handshake answer: protocol version and session identity.
+/// Handshake answer: both protocol versions and session identity.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HandshakeResult {
     pub session_id: String,
     pub protocol: u32,
     pub server: String,
     pub server_version: String,
+    pub client: String,
+    pub client_version: String,
 }
 
 /// One Facade connection's state (session identity after handshake).
@@ -94,44 +96,40 @@ impl Facade {
             return None;
         }
         let response = match serde_json::from_str::<Value>(text) {
-            Ok(value) => self.handle_value(&value),
-            Err(err) => Response {
-                id: String::new(),
-                ok: false,
-                result: None,
-                error: Some(ErrorBody {
-                    code: "parse_error".into(),
-                    message: format!("not a JSON object: {err}"),
-                }),
-            },
+            Ok(value) => self.dispatch(&value),
+            Err(err) => error_response(
+                Value::Null,
+                "parse_error",
+                &format!("not a JSON object: {err}"),
+            ),
         };
         Some(serde_json::to_string(&response).unwrap_or_else(|_| {
-            r#"{"id":"","ok":false,"error":{"code":"internal","message":"response is not serializable"}}"#
+            r#"{"id":null,"ok":false,"error":{"code":"internal","message":"response is not serializable"}}"#
                 .into()
         }))
     }
 
-    fn handle_value(&mut self, value: &Value) -> Response {
+    fn dispatch(&mut self, value: &Value) -> Response {
         let Some(object) = value.as_object() else {
-            return error_response("", "bad_request", "message must be a JSON object");
+            return error_response(Value::Null, "bad_request", "message must be a JSON object");
         };
-        let id = object.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let id = object.get("id").cloned().unwrap_or(Value::Null);
         let verb = object.get("verb").and_then(Value::as_str).unwrap_or("");
         let params = object.get("params").cloned().unwrap_or(Value::Null);
         match verb {
-            "handshake" => self.handshake(&id, &params),
+            "handshake" => self.handshake(id, &params),
             "ping" => Response {
                 id,
                 ok: true,
                 result: Some(json!({ "pong": true })),
                 error: None,
             },
-            "" => error_response(&id, "bad_request", "missing verb"),
-            other => error_response(&id, "unknown_verb", &format!("unknown verb: {other}")),
+            "" => error_response(id, "bad_request", "missing verb"),
+            other => error_response(id, "unknown_verb", &format!("unknown verb: {other}")),
         }
     }
 
-    fn handshake(&mut self, id: &str, params: &Value) -> Response {
+    fn handshake(&mut self, id: Value, params: &Value) -> Response {
         let asked = params.get("protocol").and_then(Value::as_u64).map(|p| p as u32);
         if let Some(asked) = asked {
             if asked != PROTOCOL {
@@ -148,10 +146,20 @@ impl Facade {
             protocol: PROTOCOL,
             server: SERVER_NAME.to_string(),
             server_version: self.server_version.clone(),
+            client: params
+                .get("client")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            client_version: params
+                .get("client_version")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
         };
         self.session_id = Some(session_id);
         Response {
-            id: id.to_string(),
+            id,
             ok: true,
             result: Some(serde_json::to_value(result).unwrap_or(Value::Null)),
             error: None,
@@ -177,15 +185,11 @@ impl Facade {
                         break;
                     }
                 }
-                let reply = Response {
-                    id: String::new(),
-                    ok: false,
-                    result: None,
-                    error: Some(ErrorBody {
-                        code: "request_too_large".into(),
-                        message: format!("request exceeds {MAX_LINE_BYTES} bytes"),
-                    }),
-                };
+                let reply = error_response(
+                    Value::Null,
+                    "request_too_large",
+                    &format!("request exceeds {MAX_LINE_BYTES} bytes"),
+                );
                 writeln!(output, "{}", serde_json::to_string(&reply)?)?;
                 output.flush()?;
                 continue;
@@ -199,9 +203,9 @@ impl Facade {
     }
 }
 
-fn error_response(id: &str, code: &str, message: &str) -> Response {
+fn error_response(id: Value, code: &str, message: &str) -> Response {
     Response {
-        id: id.to_string(),
+        id,
         ok: false,
         result: None,
         error: Some(ErrorBody {
@@ -223,7 +227,7 @@ mod tests {
     #[test]
     fn request_line_is_one_json_object_with_stable_keys() {
         let req = Request {
-            id: "r1".into(),
+            id: json!("r1"),
             verb: "ping".into(),
             params: Value::Null,
         };
@@ -237,7 +241,7 @@ mod tests {
     #[test]
     fn response_echoes_id_and_marks_success() {
         let resp = Response {
-            id: "r1".into(),
+            id: json!("r1"),
             ok: true,
             result: Some(json!({ "pong": true })),
             error: None,
@@ -261,6 +265,8 @@ mod tests {
         assert_eq!(value["result"]["protocol"], PROTOCOL);
         assert_eq!(value["result"]["server"], SERVER_NAME);
         assert_eq!(value["result"]["server_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(value["result"]["client"], "nexq-ui");
+        assert_eq!(value["result"]["client_version"], "0.1.0");
         let session_id = value["result"]["session_id"].as_str().expect("session_id is a string");
         assert!(!session_id.is_empty());
         assert_eq!(facade.session_id(), Some(session_id));
@@ -288,6 +294,15 @@ mod tests {
         assert_eq!(value["ok"], true);
         assert_eq!(value["result"]["pong"], true);
         assert!(value.get("error").is_none() || value["error"].is_null());
+    }
+
+    #[test]
+    fn numeric_ids_are_echoed() {
+        let mut facade = Facade::new();
+        let out = facade.handle_line(r#"{"id":42,"verb":"ping"}"#).unwrap();
+        let value = parse(&out);
+        assert_eq!(value["id"], 42);
+        assert_eq!(value["ok"], true);
     }
 
     #[test]
