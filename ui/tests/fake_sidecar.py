@@ -53,6 +53,11 @@ class FakeSidecar:
             self._listener = None
         with self._write_lock:
             for conn in self._conns:
+                # shutdown wakes each serve thread's recv; close alone would not.
+                try:
+                    conn.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
                 try:
                     conn.close()
                 except OSError:
@@ -92,15 +97,23 @@ class FakeSidecar:
             thread.start()
 
     def _serve_conn(self, conn: socket.socket) -> None:
+        # Raw recv + line split (same reason as FacadeClient._read_loop).
+        buf = b""
         try:
-            for raw in conn.makefile("rb"):
-                text = raw.decode("utf-8", errors="replace")
-                if not text.strip():
-                    continue
-                reply = self._handle_line(text)
-                if reply is not None:
-                    with self._write_lock:
-                        conn.sendall((reply + "\n").encode())
+            while True:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+                while b"\n" in buf:
+                    raw, buf = buf.split(b"\n", 1)
+                    text = raw.decode("utf-8", errors="replace")
+                    if not text.strip():
+                        continue
+                    reply = self._handle_line(text)
+                    if reply is not None:
+                        with self._write_lock:
+                            conn.sendall((reply + "\n").encode())
         except OSError:
             pass
         finally:

@@ -43,7 +43,6 @@ class FacadeClient:
         self._host = host
         self._timeout = timeout
         self._sock: socket.socket | None = None
-        self._reader: Any = None
         self._thread: threading.Thread | None = None
         self._send_lock = threading.Lock()
         self._pending_lock = threading.Lock()
@@ -61,9 +60,8 @@ class FacadeClient:
         sock = socket.create_connection((self._host, self._port), timeout=self._timeout)
         sock.settimeout(None)  # reads block; request() carries the timeouts
         self._sock = sock
-        self._reader = sock.makefile("rb")
         self._thread = threading.Thread(
-            target=self._read_loop, name="facade-reader", daemon=True
+            target=self._read_loop, args=(sock,), name="facade-reader", daemon=True
         )
         self._thread.start()
 
@@ -95,7 +93,8 @@ class FacadeClient:
         Raises FacadeError when the Sidecar answers ok=false, TimeoutError when
         no answer arrives, and ConnectionError when the connection is gone.
         """
-        if self._sock is None:
+        sock = self._sock
+        if sock is None:
             raise ConnectionError("not connected")
         with self._pending_lock:
             self._next_id += 1
@@ -104,7 +103,7 @@ class FacadeClient:
             self._pending[req_id] = future
         try:
             with self._send_lock:
-                self._sock.sendall(
+                sock.sendall(
                     (Request(id=req_id, verb=verb, params=params).to_line() + "\n").encode()
                 )
         except OSError as err:
@@ -129,22 +128,17 @@ class FacadeClient:
 
     def close(self) -> None:
         sock, self._sock = self._sock, None
-        reader, self._reader = self._reader, None
         thread, self._thread = self._thread, None
         if sock is not None:
+            # shutdown wakes the reader thread's recv; close alone would not.
             try:
                 sock.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
             sock.close()
-        if reader is not None:
-            try:
-                reader.close()
-            except OSError:
-                pass
         if thread is not None:
             thread.join(timeout=self._timeout)
-        self._fail_pending(FacadeError("disconnected", "connection closed"))
+        self._fail_pending(ConnectionError("connection closed"))
 
     def __enter__(self) -> FacadeClient:
         if self._sock is None:
@@ -154,17 +148,27 @@ class FacadeClient:
     def __exit__(self, *exc_info: object) -> None:
         self.close()
 
-    def _read_loop(self) -> None:
+    def _read_loop(self, sock: socket.socket) -> None:
+        # Raw recv + line split: a socket.makefile read is not woken by
+        # shutdown() on Windows, and closing the buffered reader deadlocks
+        # against the blocked read.
+        buf = b""
         try:
-            for raw in self._reader:
-                msg = parse_line(raw.decode("utf-8", errors="replace"))
-                if isinstance(msg, Event):
-                    self._dispatch(msg)
-                elif isinstance(msg, Response):
-                    self._resolve(msg)
-        except (OSError, ValueError):
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+                while b"\n" in buf:
+                    raw, buf = buf.split(b"\n", 1)
+                    msg = parse_line(raw.decode("utf-8", errors="replace"))
+                    if isinstance(msg, Event):
+                        self._dispatch(msg)
+                    elif isinstance(msg, Response):
+                        self._resolve(msg)
+        except OSError:
             pass
-        self._fail_pending(FacadeError("disconnected", "connection closed"))
+        self._fail_pending(ConnectionError("connection closed"))
 
     def _dispatch(self, event: Event) -> None:
         for callback in list(self._callbacks):
@@ -184,7 +188,7 @@ class FacadeClient:
             error = response.error or ErrorBody("unknown", "request failed")
             future.set_exception(FacadeError(error.code, error.message))
 
-    def _fail_pending(self, error: FacadeError) -> None:
+    def _fail_pending(self, error: Exception) -> None:
         with self._pending_lock:
             pending, self._pending = self._pending, {}
         for future in pending.values():

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import queue
+import threading
+from typing import Any
 
 import pytest
 
@@ -89,3 +91,41 @@ def test_handshake_params_reach_the_sidecar(fake_sidecar: FakeSidecar) -> None:
         result = client.handshake(client="my-ui", client_version="9.9.9")
         assert result.client == "my-ui"
         assert result.client_version == "9.9.9"
+
+
+def test_request_after_close_raises_connection_error(fake_sidecar: FakeSidecar) -> None:
+    client = FacadeClient(fake_sidecar.port)
+    client.connect()
+    client.close()
+    with pytest.raises(ConnectionError):
+        client.ping()
+
+
+def test_close_releases_a_pending_request(fake_sidecar: FakeSidecar) -> None:
+    entered = threading.Event()
+    release = threading.Event()
+
+    def block(params: dict[str, Any]) -> dict[str, Any]:
+        entered.set()
+        release.wait(5)
+        return {}
+
+    fake_sidecar.set_handler("block", block)
+    client = FacadeClient(fake_sidecar.port)
+    client.connect()
+    errors: list[BaseException] = []
+
+    def wait_request() -> None:
+        try:
+            client.request("block", timeout=5)
+        except BaseException as err:  # noqa: BLE001 - recorded for the assertion
+            errors.append(err)
+
+    waiter = threading.Thread(target=wait_request)
+    waiter.start()
+    assert entered.wait(2), "request reached the Sidecar"
+    client.close()
+    waiter.join(timeout=2)
+    release.set()
+    assert not waiter.is_alive(), "pending request must not hang on close"
+    assert errors and isinstance(errors[0], ConnectionError)
