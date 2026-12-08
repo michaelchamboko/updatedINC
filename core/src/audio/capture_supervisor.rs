@@ -60,8 +60,19 @@ pub enum CaptureSide {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CaptureState {
+    /// Capture is being set up (meeting start).
+    Starting,
+    /// Capture is live (mic or system audio is capturing).
+    Ready,
+    /// Capture did not start.
+    Failed,
+    /// Capture stopped (meeting stop).
+    Stopped,
+    /// The stream failed: reopening.
     Recovering,
+    /// The stream is back.
     Recovered,
+    /// No stream: probing for the device.
     Lost,
 }
 

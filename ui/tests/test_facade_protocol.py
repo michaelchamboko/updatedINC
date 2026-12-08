@@ -218,3 +218,27 @@ def test_shape_change_without_golden_update_fails() -> None:
     """A field added to an encoder (not the golden) is drift and must fail."""
     drifted = Request(id="r1", verb="ping", params={"extra": True})
     assert json.loads(drifted.to_line()) != load_golden("facade_request_ping")
+
+
+def test_audio_capture_status_model_parses_golden() -> None:
+    from nexq_ui.facade import AudioCaptureStatus
+
+    golden = load_golden("facade_event_audio_capture_status")
+    status = AudioCaptureStatus.from_value(golden["payload"])
+    assert status.side == "you"
+    assert status.state == "recovered"
+    assert status.device == "Default Microphone"
+    assert status.message == ""
+
+
+def test_them_source_status_model_parses_golden() -> None:
+    from nexq_ui.facade import ThemSourceStatus
+
+    golden = load_golden("facade_event_them_source_status")
+    status = ThemSourceStatus.from_value(golden["payload"])
+    assert status.mode == "app"
+    assert status.state == "capturing"
+    assert status.app_name == "Zoom"
+    assert status.exe == "Zoom.exe"
+    assert status.note is None
+    assert status.meeting_only is True

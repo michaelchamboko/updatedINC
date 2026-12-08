@@ -182,6 +182,7 @@ class FakeSidecar:
         self._meeting_title = title
         self._meeting_workspace_id = workspace_id
         self._meeting_start_time = _now_rfc3339()
+        self._emit_capture_start()
         return Response(
             id=id_,
             ok=True,
@@ -208,11 +209,44 @@ class FakeSidecar:
         self._meeting_title = ""
         self._meeting_workspace_id = None
         self._meeting_start_time = ""
+        self._emit_capture_stop()
         return Response(
             id=id_,
             ok=True,
             result={"meeting_id": meeting_id, "end_time": _now_rfc3339()},
         ).to_line()
+
+    def _emit_capture_start(self) -> None:
+        """Mirror the Facade seam: readiness events for You and Them."""
+        for side, device in (("you", "Default Microphone"), ("them", "System Audio")):
+            self.emit(
+                "audio_capture_status",
+                {"side": side, "state": "starting", "device": device, "message": ""},
+            )
+        for side, device in (("you", "Default Microphone"), ("them", "System Audio")):
+            self.emit(
+                "audio_capture_status",
+                {"side": side, "state": "ready", "device": device, "message": ""},
+            )
+        self.emit(
+            "them_source_status",
+            {
+                "mode": "all",
+                "state": "all",
+                "app_name": None,
+                "exe": None,
+                "note": None,
+                "meeting_only": False,
+            },
+        )
+
+    def _emit_capture_stop(self) -> None:
+        """Mirror the Facade seam: capture stopped."""
+        for side, device in (("you", "Default Microphone"), ("them", "System Audio")):
+            self.emit(
+                "audio_capture_status",
+                {"side": side, "state": "stopped", "device": device, "message": ""},
+            )
 
     def _meeting_status(self, id_: Any) -> str:
         if self._meeting_id is None:

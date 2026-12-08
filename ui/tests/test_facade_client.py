@@ -184,3 +184,94 @@ def test_close_releases_a_pending_request(fake_sidecar: FakeSidecar) -> None:
     release.set()
     assert not waiter.is_alive(), "pending request must not hang on close"
     assert errors and isinstance(errors[0], ConnectionError)
+
+
+# --- T17: capture and Them-source status events ---
+
+
+def _collect_events(client: FacadeClient) -> list[Event]:
+    """Subscribe and return a list that accumulates events."""
+    events: list[Event] = []
+    client.on_event(events.append)
+    return events
+
+
+def test_start_meeting_pushes_capture_readiness_events(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        events = _collect_events(client)
+        client.start_meeting(title="T")
+        # Wait briefly for the event lines to arrive.
+        for _ in range(50):
+            if len(events) >= 5:
+                break
+            threading.Event().wait(0.05)
+        capture = [e for e in events if e.event == "audio_capture_status"]
+        them_source = [e for e in events if e.event == "them_source_status"]
+        assert len(capture) == 4, f"starting+ready for each side, got {len(capture)}"
+        you = [e.payload for e in capture if e.payload["side"] == "you"]
+        them = [e.payload for e in capture if e.payload["side"] == "them"]
+        assert [p["state"] for p in you] == ["starting", "ready"]
+        assert [p["state"] for p in them] == ["starting", "ready"]
+        assert len(them_source) == 1
+        assert them_source[0].payload["mode"] == "all"
+        assert them_source[0].payload["note"] is None
+
+
+def test_stop_meeting_pushes_capture_stopped_events(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        started = client.start_meeting(title="T")
+        events = _collect_events(client)
+        client.stop_meeting(started["meeting_id"])
+        for _ in range(50):
+            if len(events) >= 2:
+                break
+            threading.Event().wait(0.05)
+        capture = [e for e in events if e.event == "audio_capture_status"]
+        assert len(capture) == 2, f"stopped for each side, got {len(capture)}"
+        for e in capture:
+            assert e.payload["state"] == "stopped"
+
+
+def test_them_source_failure_surfaces_as_typed_event(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        events = _collect_events(client)
+        # Tests can push a failure event through the fake Sidecar (no hardware).
+        fake_sidecar.emit(
+            "them_source_status",
+            {
+                "mode": "app",
+                "state": "all",
+                "app_name": None,
+                "exe": None,
+                "note": "Per-app audio requires Windows 11",
+                "meeting_only": False,
+            },
+        )
+        for _ in range(50):
+            if events:
+                break
+            threading.Event().wait(0.05)
+        assert events, "failure must arrive as an event, not a silent log"
+        e = events[0]
+        assert e.event == "them_source_status"
+        assert e.payload["note"] == "Per-app audio requires Windows 11"
+
+
+def test_typed_models_parse_event_payloads(fake_sidecar: FakeSidecar) -> None:
+    from nexq_ui.facade import AudioCaptureStatus, ThemSourceStatus
+
+    with FacadeClient(fake_sidecar.port) as client:
+        events = _collect_events(client)
+        client.start_meeting(title="T")
+        for _ in range(50):
+            if len(events) >= 5:
+                break
+            threading.Event().wait(0.05)
+
+    typed = [AudioCaptureStatus.from_value(e.payload) for e in events if e.event == "audio_capture_status"]
+    ready_you = next(s for s in typed if s.side == "you" and s.state == "ready")
+    assert ready_you.device == "Default Microphone"
+
+    them = [ThemSourceStatus.from_value(e.payload) for e in events if e.event == "them_source_status"]
+    assert them[0].mode == "all"
+    assert them[0].app_name is None

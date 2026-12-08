@@ -92,6 +92,56 @@ class HandshakeResult:
         )
 
 
+@dataclass(frozen=True)
+class AudioCaptureStatus:
+    """Payload of an ``audio_capture_status`` event."""
+
+    side: str
+    """``you`` (mic) or ``them`` (system audio)."""
+    state: str
+    """``starting`` | ``ready`` | ``failed`` | ``stopped`` | ``recovering`` | ``recovered`` | ``lost``."""
+    device: str
+    message: str
+
+    @classmethod
+    def from_value(cls, value: dict[str, Any]) -> AudioCaptureStatus:
+        return cls(
+            side=str(value["side"]),
+            state=str(value["state"]),
+            device=str(value["device"]),
+            message=str(value.get("message", "")),
+        )
+
+
+@dataclass(frozen=True)
+class ThemSourceStatus:
+    """Payload of a ``them_source_status`` event."""
+
+    mode: str
+    """``all`` | ``call_app_auto`` | ``app``."""
+    state: str
+    """``all`` | ``capturing`` | ``no_audio`` | ``closed``."""
+    app_name: str | None
+    exe: str | None
+    note: str | None
+    meeting_only: bool
+
+    @classmethod
+    def from_value(cls, value: dict[str, Any]) -> ThemSourceStatus:
+        return cls(
+            mode=str(value["mode"]),
+            state=str(value["state"]),
+            app_name=_opt_str(value.get("app_name")),
+            exe=_opt_str(value.get("exe")),
+            note=_opt_str(value.get("note")),
+            meeting_only=bool(value.get("meeting_only", False)),
+        )
+
+
+def _opt_str(value: Any) -> str | None:
+    return str(value) if value is not None else None
+
+
 def parse_line(text: str) -> Event | Response | None:
     """Parse one server line. None when it is neither an event nor a response."""
     try:

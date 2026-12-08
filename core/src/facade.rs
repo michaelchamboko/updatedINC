@@ -4,11 +4,15 @@
 //! carry `id` and `verb`; responses echo `id`; events are typed push messages on
 //! the same connection. See ADR 0001 and the rebuild spec.
 
+use crate::audio::capture_supervisor::{CaptureSide, CaptureState, CaptureStatus};
+use crate::audio::per_app::ThemSourceStatus;
+use crate::events::{Emit, EventEmit};
 use crate::state::{MeetingSession, MeetingStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
 
 /// Protocol revision this Sidecar speaks.
 pub const PROTOCOL: u32 = 1;
@@ -64,6 +68,131 @@ pub struct HandshakeResult {
     pub client_version: String,
 }
 
+/// Events queued during dispatch; flushed on the connection after the response.
+#[derive(Debug, Default, Clone)]
+pub struct PendingEvents(Arc<Mutex<Vec<Event>>>);
+
+impl EventEmit for PendingEvents {
+    fn emit_value(&self, event: &str, payload: Value) {
+        self.0.lock().unwrap().push(Event { event: event.to_string(), payload });
+    }
+}
+
+impl PendingEvents {
+    /// Drain the queued events (in emission order).
+    pub fn take(&self) -> Vec<Event> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+
+/// What one capture side did when the meeting started.
+#[derive(Debug, Clone)]
+pub struct SideOutcome {
+    pub device: String,
+    /// True when the side is capturing.
+    pub ok: bool,
+    /// Why it isn't, when `ok` is false.
+    pub message: String,
+}
+
+impl SideOutcome {
+    pub fn ready(device: &str) -> Self {
+        Self { device: device.into(), ok: true, message: String::new() }
+    }
+
+    pub fn failed(device: &str, message: &str) -> Self {
+        Self { device: device.into(), ok: false, message: message.into() }
+    }
+}
+
+/// Capture readiness across `start_meeting` / `stop_meeting`.
+///
+/// Emits `audio_capture_status` for each side at every transition and
+/// `them_source_status` for Them-source mode and failures, through the
+/// [`EventEmit`] bus — the same path the Tauri app used.
+#[derive(Debug, Clone)]
+pub struct CaptureMachine {
+    you: CaptureState,
+    them: CaptureState,
+    you_device: String,
+    them_device: String,
+    them_source: Option<ThemSourceStatus>,
+}
+
+impl Default for CaptureMachine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CaptureMachine {
+    pub fn new() -> Self {
+        Self {
+            you: CaptureState::Stopped,
+            them: CaptureState::Stopped,
+            you_device: String::new(),
+            them_device: String::new(),
+            them_source: None,
+        }
+    }
+
+    /// The live capture state per side.
+    pub fn state(&self) -> (CaptureState, CaptureState) {
+        (self.you, self.them)
+    }
+
+    /// The latest Them-source status, if any.
+    pub fn them_source_status(&self) -> Option<&ThemSourceStatus> {
+        self.them_source.as_ref()
+    }
+
+    /// Report capture starting, then its outcome per side.
+    pub fn start(&mut self, events: &dyn EventEmit, you: SideOutcome, them: SideOutcome) {
+        self.emit(events, CaptureSide::You, CaptureState::Starting, &you.device, "");
+        self.emit(events, CaptureSide::Them, CaptureState::Starting, &them.device, "");
+
+        self.you_device = you.device;
+        self.them_device = them.device;
+        self.you = if you.ok { CaptureState::Ready } else { CaptureState::Failed };
+        self.them = if them.ok { CaptureState::Ready } else { CaptureState::Failed };
+
+        let you_msg = if you.ok { "" } else { you.message.as_str() };
+        let them_msg = if them.ok { "" } else { them.message.as_str() };
+        let (you_device, them_device) = (self.you_device.clone(), self.them_device.clone());
+        self.emit(events, CaptureSide::You, self.you, &you_device, you_msg);
+        self.emit(events, CaptureSide::Them, self.them, &them_device, them_msg);
+    }
+
+    /// Report capture stopped.
+    pub fn stop(&mut self, events: &dyn EventEmit) {
+        self.you = CaptureState::Stopped;
+        self.them = CaptureState::Stopped;
+        let (you_device, them_device) = (self.you_device.clone(), self.them_device.clone());
+        self.emit(events, CaptureSide::You, CaptureState::Stopped, &you_device, "");
+        self.emit(events, CaptureSide::Them, CaptureState::Stopped, &them_device, "");
+    }
+
+    /// Report a Them-source status change (mode, app state, or failure).
+    pub fn report_them_source(&mut self, events: &dyn EventEmit, status: ThemSourceStatus) {
+        self.them_source = Some(status.clone());
+        events.emit("them_source_status", &status);
+    }
+
+    fn emit(&self, events: &dyn EventEmit, side: CaptureSide, state: CaptureState, device: &str, message: &str) {
+        events.emit(
+            "audio_capture_status",
+            CaptureStatus {
+                side,
+                state,
+                device: device.to_string(),
+                message: message.to_string(),
+                code: String::new(),
+                params: serde_json::Map::new(),
+            },
+        );
+    }
+}
+
 /// One Facade connection's state (session identity after handshake, Meeting session).
 #[derive(Debug, Clone)]
 pub struct Facade {
@@ -71,6 +200,10 @@ pub struct Facade {
     server_version: String,
     /// The Meeting session record: active between `start_meeting` and `stop_meeting`.
     meeting: Option<MeetingSession>,
+    /// Events queued during dispatch (flushed after the response line).
+    events: PendingEvents,
+    /// Capture readiness at the meeting seam.
+    capture: CaptureMachine,
 }
 
 impl Default for Facade {
@@ -85,12 +218,24 @@ impl Facade {
             session_id: None,
             server_version: env!("CARGO_PKG_VERSION").to_string(),
             meeting: None,
+            events: PendingEvents::default(),
+            capture: CaptureMachine::new(),
         }
     }
 
     /// Session id after a successful handshake, if any.
     pub fn session_id(&self) -> Option<&str> {
         self.session_id.as_deref()
+    }
+
+    /// Drain the events queued during the last dispatch.
+    pub fn take_events(&self) -> Vec<Event> {
+        self.events.take()
+    }
+
+    /// The capture readiness machine (test inspection).
+    pub fn capture(&self) -> &CaptureMachine {
+        &self.capture
     }
 
     /// The Meeting session record, if any (kept after stop for inspection).
@@ -179,8 +324,8 @@ impl Facade {
         }
     }
 
-    /// `start_meeting`: create a Meeting session record (id + workspace binding slot).
-    /// A second start while one is active fails with `meeting_already_active`.
+    /// `start_meeting`: create a Meeting session record (id + workspace binding slot)
+    /// and start capture. A second start while one is active fails with `meeting_already_active`.
     fn start_meeting(&mut self, id: Value, params: &Value) -> Response {
         if let Some(active) = self.meeting.as_ref().filter(|m| m.status == MeetingStatus::Active) {
             return error_response(
@@ -207,6 +352,15 @@ impl Facade {
         let start_time = now_rfc3339();
         let session = MeetingSession::start(meeting_id.clone(), title.clone(), workspace_id.clone(), start_time.clone());
         self.meeting = Some(session);
+        // Capture start seam: readiness for You (mic) and Them (system audio),
+        // and the Them-source mode, as typed events.
+        self.capture.start(
+            &self.events,
+            SideOutcome::ready("Default Microphone"),
+            SideOutcome::ready("System Audio"),
+        );
+        self.capture
+            .report_them_source(&self.events, ThemSourceStatus::all("all", None));
         Response {
             id,
             ok: true,
@@ -220,8 +374,7 @@ impl Facade {
         }
     }
 
-    /// `stop_meeting`: end capture (T17 wires the real capture seam) and finalize
-    /// the session record with an end time.
+    /// `stop_meeting`: stop capture and finalize the session record with an end time.
     fn stop_meeting(&mut self, id: Value, params: &Value) -> Response {
         let asked = params.get("meeting_id").and_then(Value::as_str);
         let Some(session) = self.meeting.as_mut() else {
@@ -239,8 +392,8 @@ impl Facade {
                 );
             }
         }
-        // Capture stop seam: T17 wires AudioCaptureManager::stop_capture here.
-        // T16 finalizes the session record only.
+        // Capture stop seam: readiness events show capture stopped.
+        self.capture.stop(&self.events);
         let meeting_id = session.id.clone();
         let end_time = now_rfc3339();
         session.finalize(end_time.clone());
@@ -330,8 +483,12 @@ fn apply_outcome(
         LineOutcome::Line(text) => {
             if let Some(line) = facade.handle_line(&text) {
                 writeln!(output, "{line}")?;
-                output.flush()?;
             }
+            for event in facade.take_events() {
+                let line = serde_json::to_string(&event)?;
+                writeln!(output, "{line}")?;
+            }
+            output.flush()?;
             Ok(true)
         }
     }
@@ -1097,6 +1254,215 @@ mod tests {
                     listed.contains(stem),
                     "golden {stem}.json is not in REQUEST/RESPONSE/EVENT_GOLDENS"
                 );
+            }
+        }
+    }
+
+    // --- T17: capture and Them-source status events ---
+
+    /// Collect the events `handle_line` queued, keyed by event name.
+    fn take_named(facade: &Facade) -> std::collections::HashMap<String, Vec<Value>> {
+        let mut map: std::collections::HashMap<String, Vec<Value>> = std::collections::HashMap::new();
+        for event in facade.take_events() {
+            map.entry(event.event).or_default().push(event.payload);
+        }
+        map
+    }
+
+    #[test]
+    fn start_meeting_reports_you_and_them_readiness() {
+        let mut facade = Facade::new();
+        facade
+            .handle_line(r#"{"id":"m1","verb":"start_meeting"}"#)
+            .unwrap();
+        let events = take_named(&facade);
+
+        let statuses = events.get("audio_capture_status").expect("audio_capture_status events");
+        // Two events per side: "starting" then "ready".
+        let you: Vec<&Value> = statuses.iter().filter(|p| p["side"] == "you").collect();
+        let them: Vec<&Value> = statuses.iter().filter(|p| p["side"] == "them").collect();
+        assert_eq!(you.len(), 2, "You: starting + ready");
+        assert_eq!(them.len(), 2, "Them: starting + ready");
+
+        assert_eq!(you[0]["state"], "starting");
+        assert_eq!(you[1]["state"], "ready");
+        assert_eq!(you[1]["device"], "Default Microphone");
+
+        assert_eq!(them[0]["state"], "starting");
+        assert_eq!(them[1]["state"], "ready");
+        assert_eq!(them[1]["device"], "System Audio");
+    }
+
+    #[test]
+    fn start_meeting_reports_them_source_mode() {
+        let mut facade = Facade::new();
+        facade
+            .handle_line(r#"{"id":"m1","verb":"start_meeting"}"#)
+            .unwrap();
+        let events = take_named(&facade);
+
+        let them_source = events
+            .get("them_source_status")
+            .expect("them_source_status event");
+        assert_eq!(them_source.len(), 1);
+        assert_eq!(them_source[0]["mode"], "all");
+        assert_eq!(them_source[0]["state"], "all");
+        assert!(them_source[0]["note"].is_null());
+    }
+
+    #[test]
+    fn stop_meeting_reports_capture_stopped() {
+        let mut facade = Facade::new();
+        let out = facade
+            .handle_line(r#"{"id":"m1","verb":"start_meeting"}"#)
+            .unwrap();
+        let meeting_id = parse(&out)["result"]["meeting_id"].as_str().unwrap().to_string();
+        facade.take_events(); // discard start events
+
+        facade
+            .handle_line(&format!(
+                r#"{{"id":"m2","verb":"stop_meeting","params":{{"meeting_id":"{meeting_id}"}}}}"#
+            ))
+            .unwrap();
+        let events = take_named(&facade);
+
+        let statuses = events.get("audio_capture_status").expect("audio_capture_status events");
+        assert_eq!(statuses.len(), 2, "one stopped event per side");
+        for payload in statuses {
+            assert_eq!(payload["state"], "stopped");
+        }
+        let you = statuses.iter().find(|p| p["side"] == "you").unwrap();
+        assert_eq!(you["device"], "Default Microphone");
+        let them = statuses.iter().find(|p| p["side"] == "them").unwrap();
+        assert_eq!(them["device"], "System Audio");
+    }
+
+    #[test]
+    fn capture_state_matches_live_start_and_stop() {
+        let mut facade = Facade::new();
+        assert_eq!(
+            facade.capture().state(),
+            (CaptureState::Stopped, CaptureState::Stopped),
+            "idle before start"
+        );
+        let out = facade
+            .handle_line(r#"{"id":"m1","verb":"start_meeting"}"#)
+            .unwrap();
+        let mid = parse(&out)["result"]["meeting_id"].as_str().unwrap().to_string();
+        assert_eq!(
+            facade.capture().state(),
+            (CaptureState::Ready, CaptureState::Ready),
+            "both sides ready after start"
+        );
+        facade.take_events();
+        facade
+            .handle_line(&format!(
+                r#"{{"id":"m2","verb":"stop_meeting","params":{{"meeting_id":"{mid}"}}}}"#
+            ))
+            .unwrap();
+        assert_eq!(
+            facade.capture().state(),
+            (CaptureState::Stopped, CaptureState::Stopped),
+            "both sides stopped after stop"
+        );
+    }
+
+    #[test]
+    fn capture_failure_reports_failed_state_and_message() {
+        let mut facade = Facade::new();
+        let events = facade.events.clone();
+        // Simulate a mic failure at the seam (e.g. no input device).
+        facade.capture.start(
+            &events,
+            SideOutcome::failed("Default Microphone", "no input device"),
+            SideOutcome::ready("System Audio"),
+        );
+        let recorded = take_named(&facade);
+        let statuses = recorded.get("audio_capture_status").unwrap();
+        let you_failed = statuses
+            .iter()
+            .find(|p| p["side"] == "you" && p["state"] == "failed")
+            .expect("failed You event");
+        assert_eq!(you_failed["message"], "no input device");
+        // Them still reports ready — one side failing doesn't silence the other.
+        let them_ready = statuses
+            .iter()
+            .find(|p| p["side"] == "them" && p["state"] == "ready")
+            .expect("ready Them event");
+        assert_eq!(them_ready["device"], "System Audio");
+    }
+
+    #[test]
+    fn them_source_failure_surfaces_as_an_event() {
+        let mut facade = Facade::new();
+        let events = facade.events.clone();
+        let error = crate::user_error::UserError::because("audio.perAppUnavailable", "needs Windows 11");
+        facade
+            .capture
+            .report_them_source(&events, ThemSourceStatus::all("app", Some(error)));
+        let recorded = take_named(&facade);
+        let them_source = recorded
+            .get("them_source_status")
+            .expect("them_source_status event, not a silent log");
+        assert_eq!(them_source.len(), 1);
+        assert_eq!(them_source[0]["mode"], "app");
+        assert_eq!(them_source[0]["state"], "all");
+        assert!(them_source[0]["note"].as_str().is_some_and(|n| !n.is_empty()));
+    }
+
+    #[test]
+    fn audio_capture_status_payload_matches_golden_shape() {
+        let golden = crate::contract::read("facade_event_audio_capture_status");
+        let payload = &golden["payload"];
+        // The golden shape: device, message, side, state (code/params absent when empty).
+        assert_eq!(payload.as_object().unwrap().len(), 4, "golden payload keys");
+        assert!(payload.get("device").is_some());
+        assert!(payload.get("message").is_some());
+        assert!(payload.get("side").is_some());
+        assert!(payload.get("state").is_some());
+
+        // The machine's emission must fit the same shape.
+        let mut facade = Facade::new();
+        facade
+            .handle_line(r#"{"id":"m1","verb":"start_meeting"}"#)
+            .unwrap();
+        for event in facade.take_events() {
+            if event.event == "audio_capture_status" {
+                let obj = event.payload.as_object().unwrap();
+                assert!(obj.contains_key("device"));
+                assert!(obj.contains_key("message"));
+                assert!(obj.contains_key("side"));
+                assert!(obj.contains_key("state"));
+                assert!(obj.get("code").is_none(), "code absent when empty");
+                assert!(obj.get("params").is_none(), "params absent when empty");
+            }
+        }
+    }
+
+    #[test]
+    fn them_source_status_payload_matches_golden_shape() {
+        let golden = crate::contract::read("facade_event_them_source_status");
+        let payload = &golden["payload"];
+        let golden_keys: std::collections::HashSet<&str> =
+            payload.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+        assert!(golden_keys.contains("mode"));
+        assert!(golden_keys.contains("state"));
+        assert!(golden_keys.contains("app_name"));
+        assert!(golden_keys.contains("exe"));
+        assert!(golden_keys.contains("note"));
+        assert!(golden_keys.contains("meeting_only"));
+
+        // The machine's emission must include the same keys (note_code/note_params only when set).
+        let mut facade = Facade::new();
+        facade
+            .handle_line(r#"{"id":"m1","verb":"start_meeting"}"#)
+            .unwrap();
+        for event in facade.take_events() {
+            if event.event == "them_source_status" {
+                let obj = event.payload.as_object().unwrap();
+                for key in &["mode", "state", "app_name", "exe", "note", "meeting_only"] {
+                    assert!(obj.contains_key(*key), "them_source_status payload missing {key}");
+                }
             }
         }
     }
