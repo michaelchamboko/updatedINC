@@ -201,9 +201,12 @@ def test_start_meeting_pushes_capture_readiness_events(fake_sidecar: FakeSidecar
     with FacadeClient(fake_sidecar.port) as client:
         events = _collect_events(client)
         client.start_meeting(title="T")
-        # Wait briefly for the event lines to arrive.
+        # Wait for the capture readiness events (not a raw total: start also
+        # emits them_source_status and stt_connection_status).
         for _ in range(50):
-            if len(events) >= 5:
+            capture = [e for e in events if e.event == "audio_capture_status"]
+            them_source = [e for e in events if e.event == "them_source_status"]
+            if len(capture) >= 4 and them_source:
                 break
             time.sleep(0.05)
         capture = [e for e in events if e.event == "audio_capture_status"]
@@ -224,7 +227,8 @@ def test_stop_meeting_pushes_capture_stopped_events(fake_sidecar: FakeSidecar) -
         events = _collect_events(client)
         client.stop_meeting(started["meeting_id"])
         for _ in range(50):
-            if len(events) >= 2:
+            capture = [e for e in events if e.event == "audio_capture_status"]
+            if len(capture) >= 2:
                 break
             time.sleep(0.05)
         capture = [e for e in events if e.event == "audio_capture_status"]
@@ -276,7 +280,10 @@ def test_you_fixture_segments_produce_visible_segment_events(
             "Hello there", 2400, is_final=True, confidence=0.88, segment_id="seg-2"
         )
         for _ in range(50):
-            if len(events) >= 7:  # 5 capture + 2 transcript
+            transcripts = [
+                e for e in events if e.event in ("transcript_update", "transcript_final")
+            ]
+            if len(transcripts) >= 2:
                 break
             time.sleep(0.05)
 
@@ -372,7 +379,17 @@ def test_typed_models_parse_event_payloads(fake_sidecar: FakeSidecar) -> None:
         events = _collect_events(client)
         client.start_meeting(title="T")
         for _ in range(50):
-            if len(events) >= 5:
+            typed = [
+                AudioCaptureStatus.from_value(e.payload)
+                for e in events
+                if e.event == "audio_capture_status"
+            ]
+            them = [
+                ThemSourceStatus.from_value(e.payload)
+                for e in events
+                if e.event == "them_source_status"
+            ]
+            if any(s.side == "you" and s.state == "ready" for s in typed) and them:
                 break
             time.sleep(0.05)
 
