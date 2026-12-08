@@ -1038,19 +1038,7 @@ pub fn run_headless() {
         Ok(server) => {
             server.report_port();
             log::info!("Facade listening on 127.0.0.1:{}", server.port());
-            loop {
-                match server.accept() {
-                    Ok(mut conn) => {
-                        if let Err(err) = conn.serve() {
-                            log::warn!("Facade connection ended: {err}");
-                        }
-                    }
-                    Err(err) => {
-                        log::error!("Facade accept failed: {err}");
-                        break;
-                    }
-                }
-            }
+            server.run();
         }
         Err(err) => {
             log::error!("Facade TCP bind failed: {err}");

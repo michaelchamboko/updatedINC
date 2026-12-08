@@ -168,27 +168,12 @@ impl Facade {
     }
 
     /// Read JSON lines from `input` until EOF, write one response line each.
-    /// Empty lines are skipped. Used by tests and as the pure stream loop.
+    /// Empty lines are skipped. Pure stream loop used by unit tests and as the
+    /// non-TCP twin of [`FacadeConn::serve`]; production binds via [`FacadeTcp`].
     pub fn serve(&mut self, mut input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
         loop {
-            match read_line(&mut input)? {
-                LineOutcome::Eof => return Ok(()),
-                LineOutcome::Empty => {}
-                LineOutcome::TooLong => {
-                    let reply = error_response(
-                        Value::Null,
-                        "request_too_large",
-                        &format!("request exceeds {MAX_LINE_BYTES} bytes"),
-                    );
-                    writeln!(output, "{}", serde_json::to_string(&reply)?)?;
-                    output.flush()?;
-                }
-                LineOutcome::Line(text) => {
-                    if let Some(line) = self.handle_line(&text) {
-                        writeln!(output, "{line}")?;
-                        output.flush()?;
-                    }
-                }
+            if !apply_outcome(self, read_line(&mut input)?, &mut output)? {
+                return Ok(());
             }
         }
     }
@@ -203,6 +188,35 @@ fn error_response(id: Value, code: &str, message: &str) -> Response {
             code: code.into(),
             message: message.into(),
         }),
+    }
+}
+
+/// Apply one read outcome: write the reply (if any). `false` means peer EOF.
+fn apply_outcome(
+    facade: &mut Facade,
+    outcome: LineOutcome,
+    output: &mut impl Write,
+) -> std::io::Result<bool> {
+    match outcome {
+        LineOutcome::Eof => Ok(false),
+        LineOutcome::Empty => Ok(true),
+        LineOutcome::TooLong => {
+            let reply = error_response(
+                Value::Null,
+                "request_too_large",
+                &format!("request exceeds {MAX_LINE_BYTES} bytes"),
+            );
+            writeln!(output, "{}", serde_json::to_string(&reply)?)?;
+            output.flush()?;
+            Ok(true)
+        }
+        LineOutcome::Line(text) => {
+            if let Some(line) = facade.handle_line(&text) {
+                writeln!(output, "{line}")?;
+                output.flush()?;
+            }
+            Ok(true)
+        }
     }
 }
 
@@ -301,6 +315,24 @@ impl FacadeTcp {
         log::info!("Facade connection from {peer}");
         FacadeConn::new(stream)
     }
+
+    /// Serve connections until the process stops. One client at a time.
+    /// Transient accept errors are logged and retried so the listener stays up.
+    pub fn run(&self) {
+        loop {
+            match self.accept() {
+                Ok(mut conn) => {
+                    if let Err(err) = conn.serve() {
+                        log::warn!("Facade connection ended: {err}");
+                    }
+                }
+                Err(err) => {
+                    log::warn!("Facade accept failed (retrying): {err}");
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+        }
+    }
 }
 
 /// One accepted Facade connection: requests in, responses and events out.
@@ -329,27 +361,8 @@ impl FacadeConn {
     /// Answer one request line. `false` when the peer disconnected (EOF).
     /// Never panics; I/O errors are returned to the caller for logging.
     pub fn serve_step(&mut self) -> std::io::Result<bool> {
-        match read_line(&mut self.reader)? {
-            LineOutcome::Eof => Ok(false),
-            LineOutcome::Empty => Ok(true),
-            LineOutcome::TooLong => {
-                let reply = error_response(
-                    Value::Null,
-                    "request_too_large",
-                    &format!("request exceeds {MAX_LINE_BYTES} bytes"),
-                );
-                writeln!(self.writer, "{}", serde_json::to_string(&reply)?)?;
-                self.writer.flush()?;
-                Ok(true)
-            }
-            LineOutcome::Line(text) => {
-                if let Some(line) = self.facade.handle_line(&text) {
-                    writeln!(self.writer, "{line}")?;
-                    self.writer.flush()?;
-                }
-                Ok(true)
-            }
-        }
+        let outcome = read_line(&mut self.reader)?;
+        apply_outcome(&mut self.facade, outcome, &mut self.writer)
     }
 
     /// Serve until disconnect. Detects hang-ups, logs them, returns `Ok` — no panic.
