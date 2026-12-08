@@ -11,6 +11,7 @@ import json
 import socket
 import threading
 import uuid
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 from nexq_ui.facade import PROTOCOL, SERVER_NAME, ErrorBody, Event, Response
@@ -250,8 +251,6 @@ class FakeSidecar:
 
 def _now_rfc3339() -> str:
     """RFC3339 timestamp with whole seconds and +00:00 (matches the wire goldens)."""
-    from datetime import datetime, timezone
-
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
 
 
