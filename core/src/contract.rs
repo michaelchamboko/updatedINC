@@ -14,7 +14,6 @@
 //! `emit(` name of the new features and fails when one has no fixture.
 
 use serde::de::DeserializeOwned;
-use crate::events::EventSink;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -345,7 +344,7 @@ Ship it.".into() };
     }
 
     /// `#[command]` functions of one source file: name -> (camelCase argument, optional).
-    /// State, AppHandle and window arguments are not the webview's.
+    /// State, AppHandle, EventSink and window arguments are not the webview's.
     fn command_args(text: &str) -> std::collections::BTreeMap<String, Vec<(String, bool)>> {
         let text = text.split("#[cfg(test)]").next().unwrap_or("");
         let mut out = std::collections::BTreeMap::new();
@@ -389,7 +388,7 @@ Ship it.".into() };
             let args = parts
                 .iter()
                 .filter_map(|p| p.split_once(':'))
-                .filter(|(_, ty)| !["State<", "AppHandle", "Window", "WebviewWindow"].iter().any(|s| ty.contains(s)))
+                .filter(|(_, ty)| !["State<", "AppHandle", "EventSink", "Window", "WebviewWindow"].iter().any(|s| ty.contains(s)))
                 .map(|(n, ty)| (camel(n.trim().trim_start_matches("mut ")), ty.trim().starts_with("Option<")))
                 .collect();
             out.insert(name, args);
