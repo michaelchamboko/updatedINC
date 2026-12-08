@@ -2,6 +2,7 @@
 //! transcript (a long meeting is split to fit the budget), proposals merged,
 //! stored as `suggested` and never as `saved`.
 
+use crate::events::Emit;
 use crate::ai_runs::AiPurpose;
 use crate::live_common::{estimate_tokens, similarity};
 use crate::user_error::UserError;

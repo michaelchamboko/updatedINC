@@ -28,7 +28,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::{command, AppHandle, Emitter, Manager};
+use crate::events::{EventSink, emit_payload, Emit};
 
 use crate::state::AppState;
 use autoend::{AutoEnd, AutoEndEvent, END_COUNTDOWN};
@@ -137,7 +137,7 @@ fn with_detector<T>(f: impl FnOnce(&mut Detector) -> T) -> T {
 }
 
 /// Start the background detector (once, from setup).
-pub fn start(app: &AppHandle) {
+pub fn start(app: &EventSink) {
     let app = app.clone();
     let spawned = std::thread::Builder::new().name("meeting-detect".into()).spawn(move || {
         #[cfg(target_os = "windows")]
@@ -153,7 +153,7 @@ pub fn start(app: &AppHandle) {
             });
             std::thread::sleep(interval);
             let config = with_detector(|d| d.config.clone());
-            let meeting_active = app.state::<AppState>().meeting_active.load(Ordering::SeqCst);
+            let meeting_active = crate::state::shared_or_die().meeting_active.load(Ordering::SeqCst);
             // Sampling is skipped while off; while NexQ records the tracker still
             // follows the call so it doesn't prompt for it once NexQ stops.
             let calls = if config.enabled {
@@ -185,7 +185,7 @@ pub fn start(app: &AppHandle) {
     }
 }
 
-fn handle(app: &AppHandle, event: TrackerEvent) {
+fn handle(app: &EventSink, event: TrackerEvent) {
     match event {
         TrackerEvent::Prompt(meeting) => {
             let policy = with_detector(|d| d.config.policy_for_id(&meeting.app));
@@ -213,7 +213,7 @@ fn handle(app: &AppHandle, event: TrackerEvent) {
     }
 }
 
-fn handle_auto_end(app: &AppHandle, event: AutoEndEvent) {
+fn handle_auto_end(app: &EventSink, event: AutoEndEvent) {
     match event {
         AutoEndEvent::Countdown { meeting_id, call } => {
             log::info!("The call in {} ended; ending the meeting in {} s unless it comes back", call.app_name, END_COUNTDOWN.as_secs());
@@ -248,17 +248,17 @@ fn handle_auto_end(app: &AppHandle, event: AutoEndEvent) {
 /// End the meeting like the tray's Stop: every window runs `endMeetingFlow` and
 /// saves what it holds (the summary, title and export follow in the launcher,
 /// or right after when nothing is open). The UI owns chrome; this only emits.
-fn stop_meeting(app: &AppHandle) {
+fn stop_meeting(app: &EventSink) {
     let _ = app.emit("tray_stop_meeting", ());
 }
 
 /// Tell the UI a meeting was detected. Python owns the prompt window.
-fn emit_meeting_prompt(app: &AppHandle) {
+fn emit_meeting_prompt(app: &EventSink) {
     let _ = app.emit("meeting_prompt_show", ());
 }
 
 /// Hide the offer (the prompt asking to start), if that is what is up.
-fn hide_offer(app: &AppHandle) {
+fn hide_offer(app: &EventSink) {
     let closes = with_detector(|d| {
         let offer = d.island == Island::Offer;
         if offer {
@@ -272,15 +272,15 @@ fn hide_offer(app: &AppHandle) {
 }
 
 /// Close whatever the window shows.
-fn close_island(app: &AppHandle) {
+fn close_island(app: &EventSink) {
     with_detector(|d| d.island = Island::Closed);
     let _ = app.emit("meeting_prompt_hide", ());
     let _ = app.emit("meeting_island_closed", ());
 }
 
 /// Apply the user's settings (pushed by the UI on load and on change).
-#[command]
-pub fn set_meeting_detection_config(app: AppHandle, config: MeetingDetectionConfig) {
+#[cfg_attr(feature = "gui", tauri::command)]
+pub fn set_meeting_detection_config(app: EventSink, config: MeetingDetectionConfig) {
     let turned_off = !config.enabled;
     with_detector(|d| d.config = config);
     if turned_off {
@@ -295,21 +295,21 @@ pub fn current_call() -> Option<DetectedMeeting> {
 }
 
 /// The call the prompt is about (the prompt window asks on load).
-#[command]
+#[cfg_attr(feature = "gui", tauri::command)]
 pub fn get_detected_meeting() -> Option<MeetingPromptInfo> {
     with_detector(|d| d.tracker.current().cloned()).map(prompt_info)
 }
 
 /// The pill the window should show, if it is one (the window asks on load,
 /// before it asks for the offer).
-#[command]
+#[cfg_attr(feature = "gui", tauri::command)]
 pub fn get_meeting_island() -> Option<IslandPill> {
     with_detector(|d| d.island.pill(Instant::now()))
 }
 
 /// Start was pressed on the offer: the window stays (as the pill) while the
 /// launcher starts the meeting.
-#[command]
+#[cfg_attr(feature = "gui", tauri::command)]
 pub fn meeting_prompt_accepted() {
     with_detector(|d| {
         d.tracker.prompt_closed();
@@ -326,8 +326,8 @@ pub fn meeting_prompt_accepted() {
 /// one, "Start automatically" never opens one) builds the window here. Building
 /// a window on the main thread from inside a command blocks that thread for good
 /// on Windows, which froze every window and left the new meeting half set up.
-#[command]
-pub async fn detected_meeting_started(app: AppHandle, meeting_id: String, detected: DetectedMeeting) {
+#[cfg_attr(feature = "gui", tauri::command)]
+pub async fn detected_meeting_started(app: EventSink, meeting_id: String, detected: DetectedMeeting) {
     let pill = with_detector(|d| {
         d.tracker.prompt_closed();
         d.auto_end.link(meeting_id.clone(), detected.clone());
@@ -339,15 +339,15 @@ pub async fn detected_meeting_started(app: AppHandle, meeting_id: String, detect
 }
 
 /// "Keep going": this meeting is not ended when its call ends.
-#[command]
-pub fn keep_meeting_going(app: AppHandle) {
+#[cfg_attr(feature = "gui", tauri::command)]
+pub fn keep_meeting_going(app: EventSink) {
     with_detector(|d| d.auto_end.keep_going());
     close_island(&app);
 }
 
 /// "End now" while the countdown runs.
-#[command]
-pub fn end_detected_meeting_now(app: AppHandle) {
+#[cfg_attr(feature = "gui", tauri::command)]
+pub fn end_detected_meeting_now(app: EventSink) {
     with_detector(|d| d.auto_end.unlink());
     stop_meeting(&app);
     close_island(&app);
@@ -355,8 +355,8 @@ pub fn end_detected_meeting_now(app: AppHandle) {
 
 /// The prompt was dismissed, timed out or finished (the pill's time is up).
 /// A "Call ended" countdown is not closed this way: it asks the user.
-#[command]
-pub fn dismiss_meeting_prompt(app: AppHandle) {
+#[cfg_attr(feature = "gui", tauri::command)]
+pub fn dismiss_meeting_prompt(app: EventSink) {
     let ending = with_detector(|d| {
         d.tracker.prompt_closed();
         let ending = matches!(d.island, Island::Ending(..));

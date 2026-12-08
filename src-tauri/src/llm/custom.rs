@@ -1,6 +1,7 @@
 // Sub-PRD 5: User-configured custom endpoint with auto-detect SSE/NDJSON
 
 use futures::StreamExt;
+use crate::events::EventSink;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::time::Instant;
@@ -451,7 +452,7 @@ impl LLMProvider for CustomClient {
         mut messages: Vec<LLMMessage>,
         model: &str,
         params: GenerationParams,
-        app_handle: tauri::AppHandle,
+        app_handle: EventSink,
         sink: Option<TokenSink>,
     ) -> Result<CompletionStats, LLMError> {
         let start = Instant::now();

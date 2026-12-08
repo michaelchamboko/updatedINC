@@ -22,6 +22,7 @@ pub mod vad;
 pub mod waveform;
 
 use serde::{Deserialize, Serialize};
+use crate::events::EventSink;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -828,14 +829,15 @@ pub struct AudioLevel {
 /// 6. Emit "recording_ready" to frontend
 ///
 /// Called via tokio::spawn from end_meeting — does NOT block the IPC response.
+
 pub async fn process_recording(
     wav_path: std::path::PathBuf,
     meeting_id: String,
     recording_offset_ms: i64,
     db: std::sync::Arc<std::sync::Mutex<crate::db::DatabaseManager>>,
-    app: tauri::AppHandle,
+    app: EventSink,
 ) {
-    use tauri::Emitter;
+    use crate::events::{EventSink, emit_payload, Emit};
 
     log::info!(
         "Post-meeting pipeline starting for meeting {} (wav: {}, offset: {}ms)",
@@ -983,11 +985,8 @@ pub async fn process_recording(
         "recording_layout": recording_layout.as_str(),
     });
 
-    if let Err(e) = app.emit("recording_ready", &payload) {
-        log::error!("Failed to emit recording_ready event: {}", e);
-    } else {
-        log::info!("Emitted recording_ready for meeting {}", meeting_id_clone);
-    }
+    app.emit("recording_ready", &payload);
+    log::info!("Emitted recording_ready for meeting {}", meeting_id_clone);
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use serde::Serialize;
-use tauri::AppHandle;
+use crate::events::EventSink;
 
 use custom_models::{CustomModel, CustomModels};
 use crate::user_error::UserError;
@@ -107,7 +107,7 @@ impl ModelManager {
         &mut self,
         engine: &str,
         model_id: &str,
-        app_handle: AppHandle,
+        app_handle: EventSink,
     ) -> Result<(), UserError> {
         let def = get_model(engine, model_id)
             .ok_or_else(|| unknown_model(engine, model_id))?;

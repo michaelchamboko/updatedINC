@@ -16,6 +16,7 @@
 //! against an in-memory fake, never against the real `Run` key or the real autostart folder.
 
 use std::ffi::OsStr;
+use crate::events::EventSink;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -56,7 +57,8 @@ pub fn is_launched_hidden() -> bool {
 }
 
 /// The page asks at start whether it may show the launcher.
-#[tauri::command]
+#[cfg(feature = "gui")]
+#[cfg_attr(feature = "gui", tauri::command)]
 pub fn launched_hidden() -> bool {
     is_launched_hidden()
 }
@@ -134,6 +136,7 @@ fn startup_file() -> Result<std::path::PathBuf, String> {
 }
 
 /// The value name and exe of this run.
+#[cfg(feature = "gui")]
 fn this_run(app: &tauri::AppHandle) -> Result<(String, std::path::PathBuf), String> {
     let product = app.config().product_name.clone().unwrap_or_else(|| "NexQ".to_string());
     let exe = startup_file()?;
@@ -164,7 +167,9 @@ fn apply_to_registry(_name: &str, _exe: &Path, _enabled: bool) -> Result<Applied
 }
 
 /// The switch was changed in Settings > General.
-#[tauri::command]
+#[cfg(feature = "gui")]
+#[cfg_attr(feature = "gui", tauri::command)]
+#[cfg(feature = "gui")]
 pub fn set_login_item(app: tauri::AppHandle, enabled: bool) -> Result<(), crate::user_error::UserError> {
     if skipped_in_dev_build() {
         log::info!("Start on Login: a development build leaves the login item alone");
@@ -177,9 +182,9 @@ pub fn set_login_item(app: tauri::AppHandle, enabled: bool) -> Result<(), crate:
 }
 
 /// At start: the login item follows the saved setting (a moved exe gets its new path).
+#[cfg(feature = "gui")]
 pub fn sync_at_startup(app: &tauri::AppHandle) {
-    use tauri_plugin_store::StoreExt;
-    if skipped_in_dev_build() {
+        if skipped_in_dev_build() {
         return;
     }
     let enabled = app

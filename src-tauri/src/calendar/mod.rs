@@ -22,7 +22,7 @@ use std::sync::{Mutex, OnceLock};
 
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use crate::events::{EventSink, emit_payload, Emit};
 
 use self::fetch::{FetchError, Fetched, Validators};
 pub use self::ics::{Attendee, CalendarEvent, EventShared};
@@ -296,9 +296,9 @@ pub fn service() -> &'static Service {
 
 /// Starts reading the calendars: a few seconds after start, then every 15 minutes.
 /// Does nothing while no calendar is added.
-pub fn start(app: &AppHandle) {
+pub fn start(app: &EventSink) {
     let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         loop {
             if service().has_feeds() {

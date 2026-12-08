@@ -5,17 +5,21 @@ use std::{
     collections::{HashMap, VecDeque},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use tauri::{
-    ipc::{Channel, Response},
-    AppHandle, Manager, State,
-};
+use crate::events::EventSink;
+
+#[cfg(not(feature = "gui"))]
+type Channel<T> = std::sync::mpsc::Sender<T>;
+#[cfg(not(feature = "gui"))]
+type Response = Vec<u8>;
+#[cfg(feature = "gui")]
+use tauri::{ipc::{Channel, Response}, Manager, State};
 use tokio::{
     sync::{mpsc, Mutex as AsyncMutex},
     task::JoinHandle,
@@ -74,7 +78,7 @@ impl Config {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Start {
-    id: Uuid,
+    id: String,
     region: String,
     language: Option<String>,
     probe: bool,
@@ -144,6 +148,13 @@ pub struct MaiBridge {
     host_generation: AtomicU64,
 }
 
+static MAI_BRIDGE: OnceLock<MaiBridge> = OnceLock::new();
+
+/// The process-wide MAI launcher bridge (headless or Tauri).
+pub fn mai_bridge() -> &'static MaiBridge {
+    MAI_BRIDGE.get_or_init(MaiBridge::default)
+}
+
 impl MaiBridge {
     fn link(&self, id: Uuid) -> Result<Arc<Link>, crate::user_error::UserError> {
         self.sessions
@@ -159,7 +170,7 @@ impl MaiBridge {
 /// short-lived Speech token is handed to the SDK in the launcher.
 struct Session {
     id: Uuid,
-    app: AppHandle,
+    app: EventSink,
     events: mpsc::Receiver<SdkEvent>,
     link: Arc<Link>,
     host_generation: u64,
@@ -167,11 +178,11 @@ struct Session {
 
 impl Session {
     fn open(
-        app: &AppHandle,
+        app: &EventSink,
         config: Config,
         probe: bool,
     ) -> Result<(Self, mpsc::Sender<Vec<u8>>), crate::user_error::UserError> {
-        let bridge = app.state::<MaiBridge>();
+        let bridge = crate::stt::azure_mai_streaming::mai_bridge();
         let host_slot = bridge.host.lock().unwrap();
         let host = host_slot.clone().ok_or_else(|| Failure::Launcher.error())?;
         let host_generation = bridge.host_generation.load(Ordering::Relaxed);
@@ -180,7 +191,7 @@ impl Session {
         let (pcm_tx, pcm) = mpsc::channel(AUDIO_QUEUE);
         let (events, event_rx) = mpsc::channel(64);
         let request = Start {
-            id,
+            id: id.to_string(),
             region: config.region.clone(),
             language: config.language.clone(),
             probe,
@@ -207,8 +218,7 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        self.app
-            .state::<MaiBridge>()
+        mai_bridge()
             .sessions
             .lock()
             .unwrap()
@@ -216,7 +226,8 @@ impl Drop for Session {
     }
 }
 
-#[tauri::command]
+#[cfg(feature = "gui")]
+#[cfg_attr(feature = "gui", tauri::command)]
 pub fn azure_mai_register(
     bridge: State<'_, MaiBridge>,
     channel: Channel<Start>,
@@ -227,7 +238,8 @@ pub fn azure_mai_register(
     Ok(())
 }
 
-#[tauri::command]
+#[cfg(feature = "gui")]
+#[cfg_attr(feature = "gui", tauri::command)]
 pub async fn azure_mai_read(
     bridge: State<'_, MaiBridge>,
     id: Uuid,
@@ -252,7 +264,8 @@ pub async fn azure_mai_read(
     Ok(Response::new(pcm))
 }
 
-#[tauri::command]
+#[cfg(feature = "gui")]
+#[cfg_attr(feature = "gui", tauri::command)]
 pub async fn azure_mai_event(
     bridge: State<'_, MaiBridge>,
     id: Uuid,
@@ -266,7 +279,8 @@ pub async fn azure_mai_event(
         .map_err(|_| crate::user_error::UserError::new("stt.maiSessionClosed"))
 }
 
-#[tauri::command]
+#[cfg(feature = "gui")]
+#[cfg_attr(feature = "gui", tauri::command)]
 pub async fn azure_mai_token(
     bridge: State<'_, MaiBridge>,
     id: Uuid,
@@ -298,16 +312,17 @@ pub async fn azure_mai_token(
     }
 }
 
-#[tauri::command]
+#[cfg(feature = "gui")]
+#[cfg_attr(feature = "gui", tauri::command)]
 pub async fn test_azure_mai_connection(
-    app: AppHandle,
+    app: EventSink,
     key: String,
     region: String,
 ) -> Result<bool, crate::user_error::UserError> {
     probe(&app, Config::new(&key, &region, "auto")?).await
 }
 
-async fn probe(app: &AppHandle, config: Config) -> Result<bool, crate::user_error::UserError> {
+async fn probe(app: &EventSink, config: Config) -> Result<bool, crate::user_error::UserError> {
     let (mut session, _pcm) = Session::open(app, config, true)?;
     timeout(PROBE_LIMIT, async {
         while let Some(event) = session.events.recv().await {
@@ -324,7 +339,7 @@ async fn probe(app: &AppHandle, config: Config) -> Result<bool, crate::user_erro
     .map_err(|_| Failure::Network.error())?
 }
 
-fn status(app: &AppHandle, party: &str, state: &str, message: Option<&str>) {
+fn status(app: &EventSink, party: &str, state: &str, message: Option<&str>) {
     let mut event = serde_json::json!({
         "provider": ID, "party": party, "status": state, "message": message
     });
@@ -384,7 +399,7 @@ async fn collect(
                     || started.elapsed() >= HOST_START_LIMIT,
                     |last| last.elapsed() >= HOST_IDLE_LIMIT,
                 );
-                let new_host = session.app.state::<MaiBridge>().host_generation.load(Ordering::Relaxed)
+                let new_host = mai_bridge().host_generation.load(Ordering::Relaxed)
                     != session.host_generation;
                 if stale || new_host {
                     // A new host is picked up by `feed_audio` directly; a stalled
@@ -466,7 +481,7 @@ async fn collect(
 }
 
 pub struct AzureMaiSTT {
-    app: AppHandle,
+    app: EventSink,
     key: String,
     region: String,
     language: String,
@@ -487,7 +502,7 @@ pub struct AzureMaiSTT {
 }
 
 impl AzureMaiSTT {
-    pub fn new(app: AppHandle, key: String, region: String, party: &str) -> Self {
+    pub fn new(app: EventSink, key: String, region: String, party: &str) -> Self {
         Self {
             app,
             key,
@@ -593,9 +608,7 @@ impl STTProvider for AzureMaiSTT {
             return Ok(());
         }
         let task_finished = self.task.as_ref().is_none_or(JoinHandle::is_finished);
-        let host_changed = self
-            .app
-            .state::<MaiBridge>()
+        let host_changed = mai_bridge()
             .host_generation
             .load(Ordering::Relaxed)
             != self.host_generation;
@@ -606,9 +619,7 @@ impl STTProvider for AzureMaiSTT {
                 self.resume = false;
                 self.retry_at = None;
                 if let Err(error) = self.connect(config, tx) {
-                    self.host_generation = self
-                        .app
-                        .state::<MaiBridge>()
+                    self.host_generation = mai_bridge()
                         .host_generation
                         .load(Ordering::Relaxed);
                     // The launcher may still be coming back: try again after the

@@ -13,15 +13,9 @@ use crate::state::AppState;
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter as _};
+use crate::events::{EventSink, emit_payload};
 
-struct TauriEmitter(AppHandle);
-
-impl Emitter for TauriEmitter {
-    fn emit(&self, event: &str, payload: Value) {
-        let _ = tauri::Emitter::emit(&self.0, event, payload);
-    }
-}
+// EventSink already implements Emitter (see events.rs).
 
 /// The AI run service's scope generation (`AiRuns::generation`) of a meeting's
 /// notes or brief session scope; it moves whenever the meeting's sessions restart.
@@ -34,7 +28,7 @@ pub fn generation_seam(runs: &Arc<AiRuns>) -> GenerationSeam {
 }
 
 /// Builds the runtimes from the state before it is handed to Tauri.
-pub fn build(app: &AppHandle, state: &AppState) -> Option<Arc<LiveRuntimes>> {
+pub fn build(app: &EventSink, state: &AppState) -> Option<Arc<LiveRuntimes>> {
     let database = state.database.clone()?;
     let runs = state.ai_runs.clone()?;
     let live = state.live_meeting.clone();
@@ -64,7 +58,7 @@ pub fn build(app: &AppHandle, state: &AppState) -> Option<Arc<LiveRuntimes>> {
         }
         if list_runs.models_due(&provider) {
             let (r, p) = (list_runs.clone(), provider.clone());
-            tauri::async_runtime::spawn(async move {
+            tokio::spawn(async move {
                 r.refresh_models(&p).await;
             });
         }
@@ -89,7 +83,7 @@ pub fn build(app: &AppHandle, state: &AppState) -> Option<Arc<LiveRuntimes>> {
     let live_id = live.clone();
     let deps = Deps {
         db: LiveDb::new(Arc::new(database) as Arc<dyn crate::live_runtime::db::ConnProvider>).with_reader(state.readers.clone()),
-        emitter: Arc::new(TauriEmitter(app.clone())),
+        emitter: app.clone(),
         factory,
         clock: Arc::new(SystemClock),
         busy: Arc::new(move || gate.is_busy()),
@@ -98,7 +92,7 @@ pub fn build(app: &AppHandle, state: &AppState) -> Option<Arc<LiveRuntimes>> {
         deleted: Arc::new(Mutex::new(std::collections::HashSet::new())),
         close_sessions: Arc::new(move |id: String| {
             let runs = close_runs.clone();
-            tauri::async_runtime::spawn(async move { runs.close_meeting(&id).await });
+            tokio::spawn(async move { runs.close_meeting(&id).await });
         }),
         tick: Duration::from_secs(1),
         scope_check: Duration::from_secs(2),

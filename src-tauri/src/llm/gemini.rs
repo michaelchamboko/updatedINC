@@ -1,6 +1,7 @@
 // Sub-PRD 5: Google Gemini streamGenerateContent client
 
 use futures::StreamExt;
+use crate::events::EventSink;
 use serde_json::json;
 use std::time::Instant;
 
@@ -213,7 +214,7 @@ impl LLMProvider for GeminiClient {
         messages: Vec<LLMMessage>,
         model: &str,
         params: GenerationParams,
-        app_handle: tauri::AppHandle,
+        app_handle: EventSink,
         sink: Option<TokenSink>,
     ) -> Result<CompletionStats, LLMError> {
         let url = format!(

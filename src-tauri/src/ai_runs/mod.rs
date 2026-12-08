@@ -25,6 +25,7 @@ pub mod models;
 pub mod windows;
 
 use crate::credentials::CredentialManager;
+use crate::events::EventSink;
 use crate::user_error::UserError;
 use crate::llm::cli_agent::command::SourcesLaunch;
 use crate::llm::cli_agent::manager::{
@@ -450,11 +451,11 @@ pub trait ApiBackend: Send + Sync {
 
 /// The real backend: `create_provider` per call, over the app's handle.
 pub struct LiveBackend {
-    app: tauri::AppHandle,
+    app: EventSink,
 }
 
 impl LiveBackend {
-    pub fn new(app: tauri::AppHandle) -> Self {
+    pub fn new(app: EventSink) -> Self {
         Self { app }
     }
 }
@@ -606,7 +607,7 @@ impl AiRuns {
     /// credential manager. Also wires a chat's transcript folder to its
     /// session: it goes away when the session closes.
     pub fn new(
-        app: tauri::AppHandle,
+        app: EventSink,
         cli: Arc<AgentSessionManager>,
         credentials: Option<Arc<Mutex<CredentialManager>>>,
     ) -> Self {

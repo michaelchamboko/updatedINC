@@ -202,7 +202,7 @@ pub fn spawn(
     on_damage: impl Fn(&IntegrityFinding) + Send + Sync + 'static,
 ) {
     set_current(load_memo(&dir).and_then(|m| m.finding));
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         if !CHECK_SOON.load(Ordering::SeqCst) {
             tokio::time::sleep(START_DELAY).await;
         }

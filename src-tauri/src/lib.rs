@@ -8,6 +8,7 @@ mod linux_capture;
 pub mod audio;
 pub mod calendar;
 pub mod store_guard;
+#[cfg(feature = "gui")]
 pub mod commands;
 #[cfg(test)]
 mod contract;
@@ -57,67 +58,128 @@ pub mod workspace_memory;
 
 use state::AppState;
 use std::sync::{Arc, Mutex};
-use tauri::Manager;
+#[cfg(feature = "gui")]
 
+
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: audio ==
+#[cfg(feature = "gui")]
 use commands::audio_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: stt ==
+#[cfg(feature = "gui")]
 use commands::stt_commands;
+#[cfg(feature = "gui")]
 use commands::them_source_commands;
+#[cfg(feature = "gui")]
 use commands::vocabulary_commands;
+#[cfg(feature = "gui")]
 use commands::import_commands;
+#[cfg(feature = "gui")]
 use commands::transcript_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: llm ==
+#[cfg(feature = "gui")]
 use commands::llm_commands;
+#[cfg(feature = "gui")]
 use commands::log_commands;
+#[cfg(feature = "gui")]
 use commands::mcp_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: intelligence ==
+#[cfg(feature = "gui")]
 use commands::intelligence_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: context ==
+#[cfg(feature = "gui")]
 use commands::context_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: credentials ==
+#[cfg(feature = "gui")]
 use commands::credential_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: meetings ==
+#[cfg(feature = "gui")]
 use commands::meeting_commands;
+#[cfg(feature = "gui")]
 use commands::meeting_chat_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: settings ==
+#[cfg(feature = "gui")]
 use commands::settings_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: network ==
+#[cfg(feature = "gui")]
 use commands::calendar_commands;
+#[cfg(feature = "gui")]
 use commands::network_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: personal sources ==
+#[cfg(feature = "gui")]
 use commands::sources_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: models ==
+#[cfg(feature = "gui")]
 use commands::diarization_commands;
+#[cfg(feature = "gui")]
 use commands::speaker_memory_commands;
+#[cfg(feature = "gui")]
 use commands::speakers_job_commands;
+#[cfg(feature = "gui")]
 use commands::model_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: screen capture ==
+#[cfg(feature = "gui")]
 use commands::screen_capture_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: gemini cache ==
+#[cfg(feature = "gui")]
 use commands::gemini_cache_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: rag ==
+#[cfg(feature = "gui")]
 use commands::rag_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: recording ==
+#[cfg(feature = "gui")]
 use commands::recording_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: retention ==
+#[cfg(feature = "gui")]
 use commands::retention_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: stats ==
+#[cfg(feature = "gui")]
 use commands::stats_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: translation ==
+#[cfg(feature = "gui")]
 use commands::translation_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: translation models ==
+#[cfg(feature = "gui")]
 use commands::translation_model_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: updater ==
+#[cfg(feature = "gui")]
 use commands::updater_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: claude cli ==
+#[cfg(feature = "gui")]
 use commands::claude_cli_commands;
+#[cfg(feature = "gui")]
 use commands::cli_agent_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: database recovery ==
+#[cfg(feature = "gui")]
 use commands::db_recovery_commands;
+#[cfg(feature = "gui")]
 // == MODULE COMMANDS: workspaces ==
+#[cfg(feature = "gui")]
 use commands::workspace_chat_commands;
+#[cfg(feature = "gui")]
 use commands::live_commands;
+#[cfg(feature = "gui")]
 use commands::workspace_commands;
 
 /// Reads the text of documents that were saved before the text was kept, one
@@ -154,12 +216,14 @@ fn read_documents_in_background(
 }
 
 /// Set once the app state is managed (end of the state's construction in setup).
+#[cfg(feature = "gui")]
 static STATE_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Commands the page sends before the state exists wait for it instead of
 /// failing with "state not managed": the window shows at once, and the call
 /// runs when setup has managed the state (at most a minute; after that it runs
 /// and fails as it always did).
+#[cfg(feature = "gui")]
 fn startup_gate<R: tauri::Runtime>(
     handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
 ) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
@@ -169,7 +233,7 @@ fn startup_gate<R: tauri::Runtime>(
             return handler(invoke);
         }
         let handler = handler.clone();
-        tauri::async_runtime::spawn(async move {
+        tokio::spawn(async move {
             let started = std::time::Instant::now();
             while !STATE_READY.load(std::sync::atomic::Ordering::SeqCst) && started.elapsed() < std::time::Duration::from_secs(60) {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
@@ -180,6 +244,7 @@ fn startup_gate<R: tauri::Runtime>(
     }
 }
 
+#[cfg(feature = "gui")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Relaunched by the installer of an update installed on quit: the user
@@ -414,7 +479,7 @@ pub fn run() {
             ));
             // Workspace chats ask the user before a tool runs (events + command).
             llm::cli_agent::approval::WorkspaceApprovals::global().install_app(app.handle().clone());
-            tauri::async_runtime::spawn(llm::cli_agent::manager::run_idle_reaper(
+            tokio::spawn(llm::cli_agent::manager::run_idle_reaper(
                 app_state.agent_sessions.clone(),
             ));
             // The AI run service shares that manager (and closes a chat's transcript folder with its session).
@@ -425,7 +490,7 @@ pub fn run() {
             )));
             // A chat's tool questions and activity lines carry the id of the answer being written.
             if let Some(runs) = &app_state.ai_runs {
-                use tauri::Emitter;
+                use crate::events::{EventSink, emit_payload, Emit};
                 let hub = app_state.workspace_chat.clone();
                 let steps_hub = app_state.workspace_chat.clone();
                 let handle = app.handle().clone();
@@ -440,7 +505,7 @@ pub fn run() {
                 );
             }
             // Re-probe an unavailable CLI agent every 60 s (no model call).
-            tauri::async_runtime::spawn(llm::cli_agent::routing::run_health_probe(
+            tokio::spawn(llm::cli_agent::routing::run_health_probe(
                 app.handle().clone(),
             ));
 
@@ -448,7 +513,7 @@ pub fn run() {
             if let Some(rt) = live_runtime::app::build(app.handle(), &app_state) {
                 live_runtime::init(rt.clone());
                 // Automatic memory suggestions that were waiting out their 30 s when NexQ last closed carry on.
-                tauri::async_runtime::spawn(async move { rt.resume_memory_runs() });
+                tokio::spawn(async move { rt.resume_memory_runs() });
             }
             // Models that stay loaded between meetings are freed when idle.
             commands::model_commands::init_idle_unload(app.handle(), &app_state);
@@ -456,12 +521,12 @@ pub fn run() {
             // Commands that arrived while the state was being built run now.
             STATE_READY.store(true, std::sync::atomic::Ordering::SeqCst);
             if !store_findings.is_empty() {
-                use tauri::Emitter;
+                use crate::events::{EventSink, emit_payload, Emit};
                 let _ = app.emit("store_recovered", &store_findings);
             }
             // A good copy of the settings files, at most every ten minutes.
             let backup_dir = data_dir.clone();
-            tauri::async_runtime::spawn(async move {
+            tokio::spawn(async move {
                 loop {
                     tokio::time::sleep(store_guard::BACKUP_EVERY).await;
                     let dir = backup_dir.clone();
@@ -472,35 +537,35 @@ pub fn run() {
             // Recordings added as meetings, and other work on saved audio, run one at a time in the background.
             jobs::runner::attach(app.handle());
             // A quiet read-only check of the meetings file, once a day, never during a meeting.
-            if app.state::<AppState>().database.is_some() {
+            if crate::state::shared_or_die().database.is_some() {
                 let busy_app = app.handle().clone();
                 let announce = app.handle().clone();
                 db::integrity::spawn(
                     data_dir.clone(),
                     move || {
-                        let state = busy_app.state::<AppState>();
+                        let state = crate::state::shared_or_die();
                         state.meeting_active.load(std::sync::atomic::Ordering::SeqCst)
                             || state.recording_jobs.load(std::sync::atomic::Ordering::SeqCst) > 0
                     },
                     move |finding| {
-                        use tauri::Emitter;
+                        use crate::events::{EventSink, emit_payload, Emit};
                         let _ = announce.emit("db_integrity_problem", finding);
                     },
                 );
             }
 
             // Recordings and transcripts kept as long as the user chose (nothing is removed by default).
-            if app.state::<AppState>().database.is_some() {
+            if crate::state::shared_or_die().database.is_some() {
                 retention::scheduler::spawn(app.handle().clone());
             }
 
             // -- Auto-detect first Ollama model in background --
             let auto_detect_app = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
+            tokio::spawn(async move {
                 // Give Ollama a moment to be ready
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
 
-                let state = auto_detect_app.state::<AppState>();
+                let state = crate::state::shared_or_die();
                 if let Some(ref llm_arc) = state.llm {
                     // Get the provider arc while holding the std lock briefly
                     let (provider_arc, needs_model) = {
@@ -927,7 +992,7 @@ pub fn run() {
             // downloaded update first (exits inside the call on success), or
             // defer the quit while the last recording is still saving.
             if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
-                let meeting_active = app.state::<AppState>().meeting_active.load(std::sync::atomic::Ordering::SeqCst);
+                let meeting_active = crate::state::shared_or_die().meeting_active.load(std::sync::atomic::Ordering::SeqCst);
                 log::info!("Exit requested (code {code:?}, meeting active: {meeting_active})");
                 if *code != Some(tauri::RESTART_EXIT_CODE) {
                     updater_commands::on_exit_requested(app, api);
@@ -937,16 +1002,55 @@ pub fn run() {
             // process exits elsewhere (e.g. inside an update install), the
             // children still see stdin EOF and exit on their own.
             if let tauri::RunEvent::Exit = &event {
-                let meeting_active = app.state::<AppState>().meeting_active.load(std::sync::atomic::Ordering::SeqCst);
+                let meeting_active = crate::state::shared_or_die().meeting_active.load(std::sync::atomic::Ordering::SeqCst);
                 log::info!("NexQ is exiting (meeting active: {meeting_active})");
                 // Running notes and briefs are saved as interrupted (resumable).
                 if let Some(rt) = live_runtime::global() {
                     tauri::async_runtime::block_on(rt.shutdown(std::time::Duration::from_secs(2)));
                 }
-                let sessions = app.state::<AppState>().agent_sessions.clone();
+                let sessions = crate::state::shared_or_die().agent_sessions.clone();
                 llm::cli_agent::approval::WorkspaceApprovals::global().shut_down();
                 tauri::async_runtime::block_on(sessions.close_all());
                 logging::flush(std::time::Duration::from_millis(500));
             }
         });
+}
+
+/// Starts the Sidecar just enough to run the meeting pipeline, then returns.
+/// No Tauri, no window, no tray. The Python overlay is the UI.
+pub fn run_headless() {
+    logging::init();
+    let identifier = "com.nexq.native".to_string();
+    let data_dir = app_paths::data_dir_for(&identifier);
+    app_paths::init(data_dir.clone(), &identifier);
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let store_findings = store_guard::guard(&data_dir, now_ms);
+    store_guard::refresh_backups(&data_dir, std::time::SystemTime::now());
+
+    let mut app_state = AppState::new();
+    app_state.store_findings = std::sync::Mutex::new(store_findings.clone());
+    match db::open_or_problem(data_dir.clone()) {
+        Ok(db_mgr) => {
+            app_state.readers = Some(std::sync::Arc::new(db::readers::ReaderPool::new(db_mgr.path().to_path_buf())));
+            app_state.database = Some(std::sync::Arc::new(std::sync::Mutex::new(db_mgr)));
+            log::info!("Database initialized successfully");
+        }
+        Err(problem) => {
+            log::error!("The database did not open ({:?}): {}", problem.kind, problem.message);
+            app_state.db_problem = Some(problem);
+        }
+    }
+    let models_dir = data_dir.join("models");
+    app_state.model_manager = Some(std::sync::Arc::new(std::sync::Mutex::new(stt::local_engines::ModelManager::new(models_dir))));
+    app_state.credentials = Some(std::sync::Arc::new(std::sync::Mutex::new(credentials::CredentialManager::new())));
+    app_state.context = Some(std::sync::Arc::new(std::sync::Mutex::new(context::ContextManager::new())));
+    app_state.rag = Some(std::sync::Arc::new(std::sync::Mutex::new(rag::RagManager::new(rag::config::RagConfig::default()))));
+
+    let events: crate::events::EventSink = std::sync::Arc::new(crate::events::NullEvents);
+    let _ = app_state.app_handle.set(events);
+    state::install_shared(std::sync::Arc::new(app_state));
+    log::info!("NexQ Native headless Sidecar ready");
 }

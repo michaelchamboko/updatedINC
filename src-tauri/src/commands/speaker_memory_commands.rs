@@ -4,6 +4,7 @@
 //! Voiceprints never cross this boundary: the screens get names, colors,
 //! counts and similarity scores, never the numbers of a voice.
 
+use crate::events::Emit;
 use std::sync::atomic::Ordering;
 
 use tauri::{command, AppHandle, Emitter, State};

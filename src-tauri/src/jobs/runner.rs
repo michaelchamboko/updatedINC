@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter, Manager};
+use crate::events::{EventSink, emit_payload, Emit};
 use tokio::runtime::Handle;
 use tokio::sync::Notify;
 
@@ -56,13 +56,13 @@ pub fn global() -> Option<Arc<JobRunner>> {
 
 /// What an import needs from the running app.
 struct AppHost {
-    app: AppHandle,
+    app: EventSink,
     runtime: Handle,
 }
 
 impl AppHost {
-    fn state(&self) -> tauri::State<'_, AppState> {
-        self.app.state::<AppState>()
+    fn state(&self) -> &'static AppState {
+        crate::state::shared_or_die()
     }
 }
 
@@ -191,13 +191,13 @@ impl SpeakersHost for AppHost {
             let _ = self.app.emit("transcript_versions_changed", &payload);
             if outcome.active {
                 // Search and the AI read the transcript in use: they read this one now.
-                crate::commands::transcript_commands::reindex(&self.state(), &outcome.meeting_id);
+                crate::db::transcript_ops::reindex(&self.state(), &outcome.meeting_id);
             }
         }
         let _ = self.app.emit("meeting_speakers_updated", &payload);
         if outcome.recognize {
             // The People list counts the meetings of each person.
-            let _ = self.app.emit(crate::commands::speaker_memory_commands::PEOPLE_EVENT, serde_json::json!({}));
+            let _ = self.app.emit(crate::events::PEOPLE_EVENT, serde_json::json!({}));
         }
         let _ = self.app.emit(crate::diarize::past::EVENT, outcome);
     }
@@ -231,14 +231,14 @@ impl AppHost {
 }
 
 /// Starts the runner: jobs the last run left running become "interrupted", queued ones go on.
-pub fn attach(app: &AppHandle) {
-    let state = app.state::<AppState>();
+pub fn attach(app: &EventSink) {
+    let state = crate::state::shared_or_die();
     let Some(db) = state.database.clone() else { return };
     let live_flag = state.meeting_active.clone();
     let emitter = app.clone();
     let app_for_host = app.clone();
 
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         let runtime = Handle::current();
         let host = Arc::new(AppHost { app: app_for_host, runtime });
         let handler = {

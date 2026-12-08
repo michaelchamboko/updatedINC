@@ -17,7 +17,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::AppHandle;
+use crate::events::EventSink;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -64,7 +64,7 @@ pub struct SherpaSidecarSTT {
     /// Handle to the blocking stderr reader task.
     stderr_task: Option<JoinHandle<()>>,
     /// Tauri app handle for emitting debug events.
-    app_handle: Option<AppHandle>,
+    app_handle: Option<EventSink>,
 }
 
 impl SherpaSidecarSTT {
@@ -85,7 +85,7 @@ impl SherpaSidecarSTT {
         }
     }
 
-    pub fn set_app_handle(&mut self, handle: AppHandle) {
+    pub fn set_app_handle(&mut self, handle: EventSink) {
         self.app_handle = Some(handle);
     }
 

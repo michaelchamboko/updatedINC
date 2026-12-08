@@ -14,6 +14,7 @@
 //! `emit(` name of the new features and fails when one has no fixture.
 
 use serde::de::DeserializeOwned;
+use crate::events::EventSink;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -96,7 +97,7 @@ macro_rules! assert_contract {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::workspace_commands::{MemoryChanged, WorkspacesChanged};
+    use crate::workspace::payloads::{MemoryChanged, WorkspacesChanged};
     use crate::db::health::{BackupInfo, DbProblem, ProblemKind};
     use crate::store_guard::StoreRecovery;
     use crate::workspace::types::*;
@@ -139,7 +140,7 @@ mod tests {
         }).unwrap(), "Weekly sync").unwrap();
         meeting.id = "m1".into();
         meeting.start_time = "2026-11-25T10:00:00+00:00".into();
-        let text = crate::commands::meeting_commands::meeting_response(&meeting, Some("That workspace is archived, so this meeting is in General.".into())).unwrap();
+        let text = crate::db::meetings_ops::meeting_response(&meeting, Some("That workspace is archived, so this meeting is in General.".into())).unwrap();
         let value: Value = serde_json::from_str(&text).unwrap();
         assert_contract!("start_meeting_result", value);
     }
@@ -159,7 +160,7 @@ mod tests {
 
     #[test]
     fn get_workspace_note_result() {
-        let note = crate::commands::workspace_commands::NoteText { title: "Plan".into(), text: "# Plan
+        let note = crate::workspace::payloads::NoteText { title: "Plan".into(), text: "# Plan
 Ship it.".into() };
         assert_contract!("get_workspace_note_result", note);
     }
@@ -440,7 +441,7 @@ Ship it.".into() };
 
     #[test]
     fn the_signature_reader_sees_camel_case_and_optional_arguments() {
-        let args = command_args("#[command]\npub async fn start_meeting(title: Option<String>, workspace_id: Option<String>, state: State<'_, AppState>, app: AppHandle) -> Result<String, String> { }");
+        let args = command_args("#[command]\npub async fn start_meeting(title: Option<String>, workspace_id: Option<String>, state: State<'_, AppState>, app: EventSink) -> Result<String, String> { }");
         assert_eq!(args["start_meeting"], vec![("title".to_string(), true), ("workspaceId".to_string(), true)]);
     }
 

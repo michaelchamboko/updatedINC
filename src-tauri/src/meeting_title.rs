@@ -8,7 +8,7 @@
 
 use rusqlite::{params, Connection};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use crate::events::{EventSink, emit_payload, Emit};
 
 use crate::ai_runs::{AiPurpose, AiRunError, AiRunRequest, ModelSelection};
 use crate::state::AppState;
@@ -251,7 +251,7 @@ fn selection_for(state: &AppState) -> Option<ModelSelection> {
 /// `auto`, stores it and tells every window. `Ok(None)`: no model set up, an
 /// unusable answer, or the user had renamed the meeting.
 pub async fn suggest(
-    app: &AppHandle,
+    app: &EventSink,
     state: &AppState,
     meeting_id: &str,
     kind: &str,

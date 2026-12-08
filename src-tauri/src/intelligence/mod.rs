@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use tauri::Emitter;
+use crate::events::{EventSink, emit_payload, Emit};
 
 use action_config::AllActionConfigs;
 use context_builder::ContextBuilder;
@@ -316,7 +316,7 @@ impl IntelligenceEngine {
         transcript_segments_count: usize,
         transcript_segments_total: usize,
         scope_label: Option<String>,
-        app_handle: tauri::AppHandle,
+        app_handle: EventSink,
         cancel_token: Arc<CancelToken>,
     ) -> Result<(), String> {
         // The token is created by `begin_generation` (before the guard is handed out),

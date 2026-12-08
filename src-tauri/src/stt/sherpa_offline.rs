@@ -13,7 +13,7 @@ use std::io::Write as IoWrite;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
 use std::sync::Arc;
-use tauri::AppHandle;
+use crate::events::EventSink;
 use tokio::sync::mpsc;
 
 use crate::audio::AudioChunk;
@@ -66,7 +66,7 @@ pub struct SherpaOfflineSTT {
     /// Segment counter for unique IDs (shared with batch thread).
     segment_counter: Arc<AtomicU64>,
     /// Tauri app handle for debug events.
-    app_handle: Option<AppHandle>,
+    app_handle: Option<EventSink>,
 }
 
 impl SherpaOfflineSTT {
@@ -97,7 +97,7 @@ impl SherpaOfflineSTT {
         self.language = lang.to_string();
     }
 
-    pub fn set_app_handle(&mut self, handle: AppHandle) {
+    pub fn set_app_handle(&mut self, handle: EventSink) {
         self.app_handle = Some(handle);
     }
 }

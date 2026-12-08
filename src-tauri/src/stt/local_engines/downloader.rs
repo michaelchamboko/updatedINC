@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use crate::events::{EventSink, emit_payload};
 
 use crate::user_error::UserError;
 
@@ -37,7 +37,7 @@ pub async fn download_file(
     engine: &str,
     model_id: &str,
     cancel_flag: Arc<AtomicBool>,
-    app_handle: AppHandle,
+    app_handle: EventSink,
 ) -> Result<(), UserError> {
     use futures::StreamExt;
     use sha2::{Digest, Sha256};

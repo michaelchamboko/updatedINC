@@ -1,6 +1,7 @@
 // Sub-PRD 5: Ollama NDJSON streaming client
 
 use futures::StreamExt;
+use crate::events::EventSink;
 use serde_json::json;
 use std::time::Instant;
 
@@ -226,7 +227,7 @@ impl LLMProvider for OllamaClient {
         mut messages: Vec<LLMMessage>,
         model: &str,
         params: GenerationParams,
-        app_handle: tauri::AppHandle,
+        app_handle: EventSink,
         sink: Option<TokenSink>,
     ) -> Result<CompletionStats, LLMError> {
         // Same context size as the background runs on this model: no reload between them.

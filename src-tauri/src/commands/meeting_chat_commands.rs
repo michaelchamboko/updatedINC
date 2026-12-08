@@ -2,6 +2,7 @@
 //! Claude session (or, with any other provider, statelessly from the full
 //! transcript), and saved with the meeting.
 
+use crate::events::Emit;
 use crate::user_error::UserError;
 use std::sync::{Arc, Mutex};
 

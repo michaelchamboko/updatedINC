@@ -73,6 +73,7 @@
 //! redacted, size-capped rendering of the same value, flagged when cut.
 
 use super::acp::permission::split_tool;
+use crate::events::EventSink;
 use super::command::SourcesLaunch;
 use super::CliAgentKind;
 use crate::sources::config::McpServer;
@@ -677,8 +678,8 @@ impl WorkspaceApprovals {
     }
 
     /// Emit through the app's events (`workspace_chat_approval`, `..._closed`, `..._refused`).
-    pub fn install_app(&self, app: tauri::AppHandle) {
-        use tauri::Emitter;
+    pub fn install_app(&self, app: EventSink) {
+        use crate::events::{EventSink, emit_payload};
         self.set_emitter(Arc::new(move |notice| {
             let (event, payload) = notice_payload(&notice);
             crate::events::emit_payload(&app, event, payload);

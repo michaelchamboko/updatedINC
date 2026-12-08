@@ -2,6 +2,7 @@
 //! through an unbounded channel (the transcript path never blocks and never
 //! loses a line), and it keeps taking them while a model call is in flight.
 
+use crate::events::Emit;
 use crate::ai_runs::AiPurpose;
 use crate::live_common::{Clock, LlmCall};
 use crate::user_error::UserError;

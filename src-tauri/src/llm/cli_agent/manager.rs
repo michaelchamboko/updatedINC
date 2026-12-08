@@ -25,6 +25,7 @@
 //! [`SessionSpawner`], so the manager is testable without a process.
 
 use super::command::{SessionConfig, SourcesLaunch};
+use crate::events::EventSink;
 use super::context::DeltaCursor;
 use super::protocol::{AgentErrorKind, ImageAttachment, PlanLimit, TurnResult};
 use super::session::{failed_mcp_servers, AgentError, ClaudeSession, InitInfo};
@@ -477,14 +478,12 @@ impl StatusSink for NoopStatusSink {
 }
 
 /// Emits `agent_session_status` to every window.
-pub struct TauriStatusSink(pub tauri::AppHandle);
+pub struct TauriStatusSink(pub EventSink);
 
 impl StatusSink for TauriStatusSink {
     fn emit(&self, status: &AgentSessionStatus) {
-        use tauri::Emitter;
-        if let Err(e) = self.0.emit(STATUS_EVENT, status) {
-            log::warn!("cannot emit {STATUS_EVENT}: {e}");
-        }
+        use crate::events::Emit;
+        self.0.emit(STATUS_EVENT, status);
     }
 }
 

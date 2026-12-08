@@ -1,7 +1,7 @@
 use futures::StreamExt;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
+use crate::events::{EventSink, emit_payload};
 use std::time::Duration;
 
 use crate::user_error::UserError;

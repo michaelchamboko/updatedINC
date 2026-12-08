@@ -24,6 +24,7 @@
 // - Status events on `stt_connection_status`, like Deepgram
 
 use async_trait::async_trait;
+use crate::events::EventSink;
 use futures::stream::SplitSink;
 use futures::{FutureExt, SinkExt, StreamExt};
 use serde::Deserialize;
@@ -316,7 +317,7 @@ pub struct CartesiaSTT {
     language: String,
     /// Speaker label for results ("You" or "Them").
     party: String,
-    app_handle: Option<tauri::AppHandle>,
+    app_handle: Option<EventSink>,
     /// Endpoint without query parameters (tests point it at a local server).
     base_url: String,
     audio_tx: Option<mpsc::Sender<Vec<u8>>>,
@@ -393,7 +394,7 @@ impl CartesiaSTT {
         self.party = party.to_string();
     }
 
-    pub fn set_app_handle(&mut self, handle: tauri::AppHandle) {
+    pub fn set_app_handle(&mut self, handle: EventSink) {
         self.app_handle = Some(handle);
     }
 
@@ -610,7 +611,7 @@ fn spawn_reader_task(
     turns: Arc<Mutex<TurnTracker>>,
     fatal_error: Arc<AtomicBool>,
     party: String,
-    app_handle: Option<tauri::AppHandle>,
+    app_handle: Option<EventSink>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         while let Some(message) = read_half.next().await {

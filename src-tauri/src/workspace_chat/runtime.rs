@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tauri::AppHandle;
+use crate::events::EventSink;
 
 use super::engine::ChatDeps;
 use super::hub::{ChatHub, Wake};
@@ -28,7 +28,7 @@ fn db_path(state: &AppState) -> Result<std::path::PathBuf, UserError> {
 
 /// The chat engine's dependencies from the running app. Chats need the
 /// workspace tables; without them this says so.
-pub fn build_deps(app: &AppHandle, state: &AppState) -> Result<Arc<ChatDeps>, UserError> {
+pub fn build_deps(app: &EventSink, state: &AppState) -> Result<Arc<ChatDeps>, UserError> {
     if !crate::workspace::available() {
         return Err(match crate::workspace::last_error() {
             Some(e) => UserError::because("workspace.unavailableBecause", e),
@@ -67,7 +67,7 @@ pub fn build_deps(app: &AppHandle, state: &AppState) -> Result<Arc<ChatDeps>, Us
         ai,
         hub,
         sources: state.personal_sources.clone(),
-        secret: Arc::new(crate::commands::sources_commands::saved_secret),
+        secret: Arc::new(crate::sources::saved_secret),
         meeting_active: Arc::new(move || flag.load(Ordering::SeqCst)),
         emit: Arc::new(move |event, payload| {
             crate::events::emit_payload(&app2, event, payload);
@@ -87,7 +87,7 @@ pub fn build_deps(app: &AppHandle, state: &AppState) -> Result<Arc<ChatDeps>, Us
 }
 
 /// Starts the indexer (once) and tidies old empty chats.
-pub fn ensure_indexer(app: &AppHandle, state: &AppState) -> Result<(), UserError> {
+pub fn ensure_indexer(app: &EventSink, state: &AppState) -> Result<(), UserError> {
     if !crate::workspace::available() {
         return Ok(());
     }
@@ -123,18 +123,18 @@ pub fn ensure_indexer(app: &AppHandle, state: &AppState) -> Result<(), UserError
 }
 
 /// One line in app setup: the indexer starts once startup has settled.
-pub fn attach(app: &AppHandle) {
+pub fn attach(app: &EventSink) {
     let app = app.clone();
     // a change that arrives before the start delay starts the indexer at once
     {
-        let state = tauri::Manager::state::<AppState>(&app);
+        let state = crate::state::shared_or_die();
         let app2 = app.clone();
         // The starter runs on its own thread: a caller may still hold the database lock that
         // `ensure_indexer` takes, and starting inline would then wait on itself.
         state.workspace_chat.set_starter(Arc::new(move || {
             let app3 = app2.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                let state = tauri::Manager::state::<AppState>(&app3);
+            tokio::task::spawn_blocking(move || {
+                let state = crate::state::shared_or_die();
                 if let Err(e) = ensure_indexer(&app3, &state) {
                     log::warn!("Couldn't start the search indexer: {e}");
                 }
@@ -143,14 +143,14 @@ pub fn attach(app: &AppHandle) {
     }
     // chats run on the app's one AiRuns
     {
-        let state = tauri::Manager::state::<AppState>(&app);
+        let state = crate::state::shared_or_die();
         if let Some(ai) = state.ai_runs.clone() {
             state.workspace_chat.set_ai_runs(ai);
         }
     }
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         tokio::time::sleep(START_DELAY).await;
-        let state = tauri::Manager::state::<AppState>(&app);
+        let state = crate::state::shared_or_die();
         if let Err(e) = ensure_indexer(&app, &state) {
             log::warn!("Couldn't start the search indexer: {e}");
         }
@@ -166,7 +166,7 @@ pub fn meeting_ended(hub: &ChatHub, meeting_id: &str) {
 
 /// A workspace was opened (library or chat): remembered as the one in view, so the
 /// index progress is shown for it.
-pub fn workspace_opened(_app: &AppHandle, state: &AppState, workspace_id: &str) {
+pub fn workspace_opened(_app: &EventSink, state: &AppState, workspace_id: &str) {
     state.workspace_chat.set_open_workspace(Some(workspace_id.to_string()));
 }
 

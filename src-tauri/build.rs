@@ -1,4 +1,4 @@
-/// Read src-tauri/locales/<code>/{language,tray}.json and write `tray_catalog.rs` into OUT_DIR: the list of
+﻿/// Read src-tauri/locales/<code>/{language,tray}.json and write `tray_catalog.rs` into OUT_DIR: the list of
 /// languages the app knows (one per folder with a language.json) and the tray and dialog text of each
 /// language that has a tray.json. src-tauri/src/tray/catalog.rs includes it. Adding a language is adding
 /// that folder, nothing in Rust changes. Empty values mean "not translated yet" and are left out, so the
@@ -194,7 +194,12 @@ fn main() {
         println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
     }
 
-    let windows = tauri_build::WindowsAttributes::new_without_app_manifest();
-    tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows))
-        .expect("failed to run tauri-build");
+    // Only the old Tauri shell needs tauri-build. The headless Sidecar (default)
+    // never links Tauri or WebView2, so skip it entirely.
+    #[cfg(feature = "gui")]
+    {
+        let windows = tauri_build::WindowsAttributes::new_without_app_manifest();
+        tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows))
+            .expect("failed to run tauri-build");
+    }
 }

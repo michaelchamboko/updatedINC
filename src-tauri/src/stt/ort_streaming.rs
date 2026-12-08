@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::Arc;
-use tauri::AppHandle;
+use crate::events::EventSink;
 use tokio::sync::mpsc;
 
 use crate::audio::AudioChunk;
@@ -137,7 +137,7 @@ pub struct OrtStreamingSTT {
     audio_tx: Option<std::sync::mpsc::Sender<AudioMessage>>,
     inference_thread: Option<std::thread::JoinHandle<()>>,
     segment_counter: u64,
-    app_handle: Option<AppHandle>,
+    app_handle: Option<EventSink>,
     /// Counts this provider as a live local session (decides the thread count).
     _local_session: crate::stt::local_threads::LocalSession,
     probe: Arc<ModelProbe>,
@@ -166,7 +166,7 @@ impl OrtStreamingSTT {
         Arc::clone(&self.probe)
     }
 
-    pub fn set_app_handle(&mut self, handle: AppHandle) {
+    pub fn set_app_handle(&mut self, handle: EventSink) {
         self.app_handle = Some(handle);
     }
 }
@@ -809,7 +809,7 @@ fn inference_thread_main(
     audio_rx: std::sync::mpsc::Receiver<AudioMessage>,
     result_tx: mpsc::Sender<TranscriptResult>,
     segment_counter_start: u64,
-    app_handle: Option<AppHandle>,
+    app_handle: Option<EventSink>,
     session_threads: usize,
     probe: Arc<ModelProbe>,
 ) {

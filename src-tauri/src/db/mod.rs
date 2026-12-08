@@ -9,6 +9,8 @@ pub mod transcript;
 pub mod transcript_edits;
 pub mod transcript_versions;
 pub mod readers;
+pub mod transcript_ops;
+pub mod meetings_ops;
 #[cfg(test)]
 mod load_tests;
 pub mod translation;

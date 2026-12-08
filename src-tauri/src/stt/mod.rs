@@ -30,7 +30,7 @@ mod eval_harness;
 
 use provider::{STTProvider, STTProviderType, TranscriptResult};
 use serde::Serialize;
-use tauri::AppHandle;
+use crate::events::EventSink;
 use tokio::sync::mpsc;
 
 use crate::audio::{AudioChunk, AudioSource};
@@ -210,8 +210,8 @@ impl STTRouter {
     }
 
     /// Set the event bus used to publish STT events.
-    pub fn set_app_handle(&mut self, handle: AppHandle) {
-        self.events = Some(std::sync::Arc::new(crate::events::TauriEvents(handle)));
+    pub fn set_app_handle(&mut self, handle: EventSink) {
+        self.events = Some(handle);
     }
 
     /// Set any event bus (tests, Facade).

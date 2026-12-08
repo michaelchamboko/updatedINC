@@ -1,4 +1,4 @@
-[package]
+﻿[package]
 name = "nexq"
 version = "3.7.0"
 description = "AI Meeting Assistant & Real-Time Interview Copilot"
@@ -9,23 +9,42 @@ edition = "2021"
 name = "nexq_lib"
 crate-type = ["lib", "cdylib", "staticlib"]
 
+
+[features]
+# Headless Sidecar (default): no Tauri, no WebView2. The Python overlay is the UI.
+default = []
+# Old Tauri shell, kept only while the Facade seam is unfinished.
+gui = [
+  "dep:tauri",
+  "dep:tauri-build",
+  "dep:tauri-plugin-dialog",
+  "dep:tauri-plugin-fs",
+  "dep:tauri-plugin-global-shortcut",
+  "dep:tauri-plugin-notification",
+  "dep:tauri-plugin-os",
+  "dep:tauri-plugin-process",
+  "dep:tauri-plugin-shell",
+  "dep:tauri-plugin-store",
+  "dep:tauri-plugin-updater",
+  "dep:tauri-plugin-single-instance",
+]
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2", features = [], optional = true }
 serde_json = "1"
 
 [dependencies]
 regex = "1"
-tauri = { version = "2", features = ["macos-private-api", "tray-icon", "protocol-asset"] }
-tauri-plugin-dialog = "2"
-tauri-plugin-fs = "2"
-tauri-plugin-global-shortcut = "2"
-tauri-plugin-notification = "2"
-tauri-plugin-os = "2"
-tauri-plugin-process = "2"
-tauri-plugin-shell = "2"
-tauri-plugin-store = "2"
-tauri-plugin-updater = "2"
-tauri-plugin-single-instance = "2"
+tauri = { version = "2", features = ["macos-private-api", "tray-icon", "protocol-asset"], optional = true }
+tauri-plugin-dialog = { version = "2", optional = true }
+tauri-plugin-fs = { version = "2", optional = true }
+tauri-plugin-global-shortcut = { version = "2", optional = true }
+tauri-plugin-notification = { version = "2", optional = true }
+tauri-plugin-os = { version = "2", optional = true }
+tauri-plugin-process = { version = "2", optional = true }
+tauri-plugin-shell = { version = "2", optional = true }
+tauri-plugin-store = { version = "2", optional = true }
+tauri-plugin-updater = { version = "2", optional = true }
+tauri-plugin-single-instance = { version = "2", optional = true }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 toml_edit = "0.25"

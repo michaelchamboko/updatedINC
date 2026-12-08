@@ -1,3 +1,4 @@
+use crate::events::Emit;
 use std::sync::Arc;
 use crate::user_error::UserError;
 use tauri::{command, AppHandle, Emitter, State};

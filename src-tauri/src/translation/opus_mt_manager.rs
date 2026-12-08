@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use crate::events::{EventSink, emit_payload, Emit};
 
 use super::opus_mt_registry::{self, OpusMtModelDefinition};
 use crate::stt::local_engines::downloader::DownloadProgress;
@@ -120,7 +120,7 @@ impl OpusMtManager {
     pub fn download_model(
         &mut self,
         model_id: &str,
-        app_handle: AppHandle,
+        app_handle: EventSink,
     ) -> Result<(), UserError> {
         let def = opus_mt_registry::get_model(model_id)
             .ok_or_else(|| UserError::new("translation.modelUnknown").with("model", model_id))?;
@@ -356,7 +356,7 @@ async fn download_single_file(
 }
 
 /// Emit an error status event with the error message.
-fn emit_error(app_handle: &AppHandle, model_id: &str, msg: &str) {
+fn emit_error(app_handle: &EventSink, model_id: &str, msg: &str) {
     log::error!("OPUS-MT download error for {}: {}", model_id, msg);
     let _ = app_handle.emit(
         "model_download_progress",

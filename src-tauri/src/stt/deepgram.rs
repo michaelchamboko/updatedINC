@@ -16,6 +16,7 @@
 // - Improved API key validation error messages
 
 use async_trait::async_trait;
+use crate::events::EventSink;
 use futures::stream::SplitSink;
 use futures::{FutureExt, SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -267,7 +268,7 @@ pub struct DeepgramSTT {
     /// Party label for status events ("You" or "Them")
     party: String,
     /// App handle for emitting status events
-    app_handle: Option<tauri::AppHandle>,
+    app_handle: Option<EventSink>,
     /// Connection state: 0=disconnected, 1=connecting, 2=connected, 3=error
     connection_state: Arc<AtomicU8>,
     /// Reader of the current connection; stop_stream waits for its last results.
@@ -402,7 +403,7 @@ impl DeepgramSTT {
     }
 
     /// Set the Tauri app handle for emitting status events.
-    pub fn set_app_handle(&mut self, handle: tauri::AppHandle) {
+    pub fn set_app_handle(&mut self, handle: EventSink) {
         self.app_handle = Some(handle);
     }
 
@@ -481,7 +482,7 @@ impl DeepgramSTT {
 
     /// Emit a connection status event to the frontend.
     fn emit_status(
-        app_handle: &Option<tauri::AppHandle>,
+        app_handle: &Option<EventSink>,
         party: &str,
         status: &str,
         message: Option<String>,
@@ -493,7 +494,7 @@ impl DeepgramSTT {
     }
 
     /// Emit an error status whose message is a coded `UserError`.
-    fn emit_error(app_handle: &Option<tauri::AppHandle>, party: &str, error: &crate::user_error::UserError) {
+    fn emit_error(app_handle: &Option<EventSink>, party: &str, error: &crate::user_error::UserError) {
         if let Some(ref handle) = app_handle {
             let event = ConnectionStatusEvent::with_error("deepgram", party, "error", error);
             crate::events::emit_payload(handle, "stt_connection_status", &event);
@@ -539,7 +540,7 @@ impl DeepgramSTT {
     }
 
     /// Tell the frontend this stream runs without the vocabulary (once per stream).
-    fn emit_vocabulary_dropped(app_handle: &Option<tauri::AppHandle>, party: &str, told: &AtomicBool) {
+    fn emit_vocabulary_dropped(app_handle: &Option<EventSink>, party: &str, told: &AtomicBool) {
         if told.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -698,7 +699,7 @@ impl DeepgramSTT {
         stop_flag: Arc<AtomicBool>,
         timeline: Arc<Mutex<AudioTimeline>>,
         connection_state: Arc<AtomicU8>,
-        app_handle: Option<tauri::AppHandle>,
+        app_handle: Option<EventSink>,
         diarize_enabled: bool,
         flux: bool,
     ) -> tokio::task::JoinHandle<()> {
@@ -799,7 +800,7 @@ impl DeepgramSTT {
         >,
         mut audio_rx: mpsc::Receiver<Vec<u8>>,
         stop_flag: Arc<AtomicBool>,
-        app_handle: Option<tauri::AppHandle>,
+        app_handle: Option<EventSink>,
         party: String,
         connection_state: Arc<AtomicU8>,
         flux_timeline: Option<Arc<Mutex<AudioTimeline>>>,

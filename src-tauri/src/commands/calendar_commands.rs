@@ -2,6 +2,7 @@
 //! The calendar links are secrets: they are kept in the credential store under
 //! reserved names and only a masked form is ever returned.
 
+use crate::events::Emit;
 use crate::user_error::UserError;
 use tauri::{command, AppHandle, Emitter};
 

@@ -3,6 +3,7 @@
 //! and throws away anything a scope change overtook (the sheet of a scope is
 //! never shown under another).
 
+use crate::events::Emit;
 use crate::ai_runs::AiPurpose;
 use crate::live_brief::engine::{BriefConfig, BriefEngine, BriefLine, BriefSink, BriefSnapshot, BriefStatus, BriefStore};
 use crate::live_brief::search::{LocalSearch, Passage};

@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
+use crate::events::EventSink;
 use thiserror::Error;
 use tokio::sync::Notify;
 
@@ -565,7 +565,7 @@ pub trait LLMProvider: Send + Sync {
         messages: Vec<LLMMessage>,
         model: &str,
         params: GenerationParams,
-        app_handle: tauri::AppHandle,
+        app_handle: EventSink,
         sink: Option<TokenSink>,
     ) -> Result<CompletionStats, LLMError>;
 

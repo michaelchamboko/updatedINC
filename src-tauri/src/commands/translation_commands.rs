@@ -1,4 +1,5 @@
 // src-tauri/src/commands/translation_commands.rs
+use crate::events::Emit;
 use tauri::{command, AppHandle, Emitter};
 use crate::state::AppState;
 use crate::user_error::UserError;

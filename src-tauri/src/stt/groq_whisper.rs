@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
-use tauri::AppHandle;
+use crate::events::EventSink;
 use tokio::sync::mpsc;
 
 use crate::audio::AudioChunk;
@@ -153,7 +153,7 @@ pub struct GroqWhisperSTT {
     /// Chunks fed since stream start (for periodic diagnostics).
     chunks_fed: u64,
     /// Tauri app handle for emitting debug events.
-    app_handle: Option<AppHandle>,
+    app_handle: Option<EventSink>,
     /// Party role ("You" or "Them") for event attribution.
     party: String,
     /// Channel to send results to the utterance accumulator task.
@@ -202,7 +202,7 @@ impl GroqWhisperSTT {
     }
 
     /// Set the Tauri app handle for emitting debug events.
-    pub fn set_app_handle(&mut self, handle: AppHandle) {
+    pub fn set_app_handle(&mut self, handle: EventSink) {
         self.app_handle = Some(handle);
     }
 
@@ -330,7 +330,7 @@ impl GroqWhisperSTT {
         api_key: &str,
         config: &GroqConfig,
         samples: Vec<i16>,
-        app_handle: Option<&AppHandle>,
+        app_handle: Option<&EventSink>,
     ) -> Option<String> {
         let duration_secs = samples.len() as f32 / SAMPLE_RATE as f32;
         let wav_data = Self::encode_wav(&samples);

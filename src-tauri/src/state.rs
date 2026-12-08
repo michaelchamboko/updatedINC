@@ -1,9 +1,9 @@
 use std::path::PathBuf;
+use crate::events::EventSink;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
 
 use crate::audio::AudioCaptureManager;
-use crate::commands::updater_commands::PendingUpdate;
 use crate::context::ContextManager;
 use crate::credentials::CredentialManager;
 use crate::db::DatabaseManager;
@@ -24,6 +24,24 @@ use crate::stt::local_engines::ModelManager;
 use crate::stt::provider::DualPassConfig;
 use crate::stt::STTRouter;
 use std::sync::RwLock;
+
+/// The one `AppState` after startup, for code that has no Tauri handle.
+static SHARED: std::sync::OnceLock<std::sync::Arc<AppState>> = std::sync::OnceLock::new();
+
+/// Publishes the process-wide state once at startup (headless or Tauri setup).
+pub fn install_shared(state: std::sync::Arc<AppState>) {
+    let _ = SHARED.set(state);
+}
+
+/// The process-wide state, if startup installed it.
+pub fn shared() -> Option<&'static AppState> {
+    SHARED.get().map(|a| a.as_ref())
+}
+
+/// The process-wide state; panics if startup has not installed it yet.
+pub fn shared_or_die() -> &'static AppState {
+    shared().expect("AppState::install_shared at startup")
+}
 
 /// Recording info captured when stop_capture runs, consumed by end_meeting
 /// to trigger the post-meeting processing pipeline.
@@ -133,8 +151,8 @@ pub struct AppState {
     /// request uses it only when its scope has the same fingerprint, so a cache
     /// built from one workspace's documents never answers for another.
     pub gemini_cache: Arc<Mutex<Option<ScopedCache>>>,
-    /// The app handle, set once at startup (for events from code that has none).
-    pub app_handle: std::sync::OnceLock<tauri::AppHandle>,
+    /// Event bus for code that has no handle (set once at startup).
+    pub app_handle: std::sync::OnceLock<crate::events::EventSink>,
     /// Why the database did not open (None when it did). While it is set nothing
     /// is created, upgraded or written to the database.
     pub db_problem: Option<crate::db::health::DbProblem>,
@@ -146,7 +164,9 @@ pub struct AppState {
     /// material could not be read for: told once per meeting.
     pub material_warned: Mutex<std::collections::HashSet<String>>,
     /// Downloaded update waiting to be installed (on Restart or on quit).
-    pub pending_update: Arc<Mutex<Option<PendingUpdate>>>,
+    /// Downloaded update waiting to be installed (old Tauri shell only).
+    #[cfg(feature = "gui")]
+    pub pending_update: Arc<Mutex<Option<crate::commands::updater_commands::PendingUpdate>>>,
     /// True while `download_update` is running; prevents parallel downloads.
     pub update_downloading: Arc<AtomicBool>,
     /// True between `start_meeting` and `end_meeting`. Updates never install
@@ -256,6 +276,7 @@ impl AppState {
             restarts: Arc::new(Default::default()),
             app_handle: std::sync::OnceLock::new(),
             material_warned: Mutex::new(std::collections::HashSet::new()),
+            #[cfg(feature = "gui")]
             pending_update: Arc::new(Mutex::new(None)),
             update_downloading: Arc::new(AtomicBool::new(false)),
             idle_unload: Arc::new(crate::idle_unload::IdleUnloadManager::new(

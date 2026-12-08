@@ -47,7 +47,7 @@ fn tag_of(speaker: Option<u32>) -> String {
 /// Creates the meeting with its lines and speakers. Returns its id. Nothing is left behind on failure.
 pub fn create_imported_meeting(conn: &Connection, new: &NewImport<'_>, lines: &[FileSegment]) -> Result<String, UserError> {
     let (title, typed) = title_for(new.title, new.file_stem);
-    let (meeting, _notice) = crate::commands::meeting_commands::create_meeting_filed(conn, &title, new.workspace_id, new.workspaces)?;
+    let (meeting, _notice) = crate::db::meetings_ops::create_meeting_filed(conn, &title, new.workspace_id, new.workspaces)?;
     let id = meeting.id.clone();
     match fill(conn, &id, new, typed, lines) {
         Ok(()) => Ok(id),

@@ -7,17 +7,39 @@
 use serde::Serialize;
 use serde_json::Value;
 
+/// Event name: the people the speaker memory knows changed.
+pub const PEOPLE_EVENT: &str = "people_changed";
+
 /// Publishes one named app event with a JSON payload.
+///
+/// Dyn-safe: only [`EventEmit::emit_value`]. Serialize-and-publish lives on
+/// [`Emit`] so `Arc<dyn EventEmit>` stays object-safe.
 pub trait EventEmit: Send + Sync {
-    fn emit(&self, event: &str, payload: Value);
+    fn emit_value(&self, event: &str, payload: Value);
+}
+
+/// `emit(event, serializable)` — the call shape Tauri's `Emitter` had.
+pub trait Emit {
+    fn emit<S: Serialize>(&self, event: &str, payload: S);
+}
+
+impl<T: EventEmit + ?Sized> Emit for T {
+    fn emit<S: Serialize>(&self, event: &str, payload: S) {
+        match serde_json::to_value(payload) {
+            Ok(value) => self.emit_value(event, value),
+            Err(err) => log::warn!("event {event}: payload is not serializable: {err}"),
+        }
+    }
 }
 
 /// The Tauri app handle as an event bus (until the Sidecar TCP seam replaces it).
+#[cfg(feature = "gui")]
 pub struct TauriEvents(pub tauri::AppHandle);
 
+#[cfg(feature = "gui")]
 impl EventEmit for TauriEvents {
-    fn emit(&self, event: &str, payload: Value) {
-        let _ = self.0.emit(event, payload);
+    fn emit_value(&self, event: &str, payload: Value) {
+        let _ = tauri::Emitter::emit(&self.0, event, payload);
     }
 }
 
@@ -26,23 +48,26 @@ impl EventEmit for TauriEvents {
 pub struct NullEvents;
 
 impl EventEmit for NullEvents {
-    fn emit(&self, _event: &str, _payload: Value) {}
+    fn emit_value(&self, _event: &str, _payload: Value) {}
 }
 
 /// Serializes `payload` and publishes it as `event`.
 pub fn emit_payload<T: Serialize>(bus: &dyn EventEmit, event: &str, payload: T) {
-    match serde_json::to_value(payload) {
-        Ok(value) => bus.emit(event, value),
-        Err(err) => log::warn!("event {event}: payload is not serializable: {err}"),
-    }
+    bus.emit(event, payload);
 }
 
 /// Arc alias used when an owner must share the bus across threads.
 pub type EventSink = std::sync::Arc<dyn EventEmit>;
 
-impl EventEmit for tauri::AppHandle {
-    fn emit(&self, event: &str, payload: Value) {
-        let _ = tauri::Emitter::emit(self, event, payload);
+impl<T: EventEmit + ?Sized> EventEmit for &T {
+    fn emit_value(&self, event: &str, payload: Value) {
+        (**self).emit_value(event, payload);
+    }
+}
+
+impl EventEmit for EventSink {
+    fn emit_value(&self, event: &str, payload: Value) {
+        (**self).emit_value(event, payload);
     }
 }
 
@@ -56,7 +81,7 @@ mod tests {
     struct Recording(Mutex<Vec<(String, Value)>>);
 
     impl EventEmit for Recording {
-        fn emit(&self, event: &str, payload: Value) {
+        fn emit_value(&self, event: &str, payload: Value) {
             self.0.lock().unwrap().push((event.to_string(), payload));
         }
     }

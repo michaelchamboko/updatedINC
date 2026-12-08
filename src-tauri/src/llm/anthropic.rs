@@ -1,6 +1,7 @@
 // Sub-PRD 5: Anthropic Messages API client
 
 use futures::StreamExt;
+use crate::events::EventSink;
 use serde::Deserialize;
 use serde_json::json;
 use std::time::Instant;
@@ -273,7 +274,7 @@ impl LLMProvider for AnthropicClient {
         messages: Vec<LLMMessage>,
         model: &str,
         params: GenerationParams,
-        app_handle: tauri::AppHandle,
+        app_handle: EventSink,
         sink: Option<TokenSink>,
     ) -> Result<CompletionStats, LLMError> {
         let url = format!("{}/v1/messages", self.base_url);

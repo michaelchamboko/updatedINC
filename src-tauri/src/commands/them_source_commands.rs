@@ -7,6 +7,7 @@
 //! source mid-meeting replaces only "Them"'s capture: speech-to-text and the
 //! recording keep running.
 
+use crate::events::Emit;
 use std::sync::Arc;
 
 use tauri::{command, AppHandle, Emitter, Manager};

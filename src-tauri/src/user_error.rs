@@ -24,6 +24,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+/// Shown when a heavy model check is refused while a meeting is running.
+pub const NOT_DURING_A_MEETING: &str =
+    "Not while a meeting is running: checking a model uses the processor at full speed and would slow the live transcript. Try again after the meeting.";
+
 include!(concat!(env!("OUT_DIR"), "/backend_catalog.rs"));
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -175,7 +179,7 @@ fn known_sentences() -> Vec<(&'static str, &'static str)> {
         (crate::ai_privacy::NEEDS_OK, "privacy.needsOk"),
         (crate::ai_privacy::REFUSAL, "privacy.refusal"),
         (crate::ai_privacy::LIVE_REFUSAL, "privacy.liveRefusal"),
-        (crate::commands::model_commands::NOT_DURING_A_MEETING, "model.notDuringMeeting"),
+        (crate::user_error::NOT_DURING_A_MEETING, "model.notDuringMeeting"),
         (ctx::PDF_NO_TEXT, "library.pdfNoText"),
         (ctx::PDF_TOO_MANY_PARTS, "library.pdfTooComplex"),
         (ctx::PDF_TOO_MANY_PAGES, "library.pdfTooManyPages"),

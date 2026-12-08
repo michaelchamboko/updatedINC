@@ -1,5 +1,6 @@
 //! IPC for workspace search, the index and workspace chat.
 
+use crate::events::Emit;
 use tauri::{command, AppHandle, Emitter, State};
 
 use crate::commands::workspace_commands::{change_and_restart, with_conn, with_reader, Touch};

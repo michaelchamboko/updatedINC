@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter, Manager};
+use crate::events::{EventSink, emit_payload, Emit};
 
 use super::cluster::{OnlineConfig, RefineConfig};
 use super::live::{LiveDiarizer, NamesHook};
@@ -54,15 +54,15 @@ pub const MATCH_EVENT: &str = "speaker_person_matched";
 /// What names people during a meeting that is starting (speaker memory on): the matcher, the way it loads
 /// the people at its first check, and the event it uses to tell the overlay. `by_tags`: Deepgram names the
 /// lines, so the speakers are its tags.
-fn names_hook(app: &AppHandle, meeting_id: &str, in_person: bool, by_tags: bool) -> Arc<NamesHook> {
-    let state = app.state::<AppState>();
+fn names_hook(app: &EventSink, meeting_id: &str, in_person: bool, by_tags: bool) -> Arc<NamesHook> {
+    let state = crate::state::shared_or_die();
     let (load_app, id) = (app.clone(), meeting_id.to_string());
     let emit_app = app.clone();
     Arc::new(NamesHook::new(
         LiveNames::new(in_person, by_tags),
         state.speaker_memory.clone(),
         Box::new(move || {
-            let state = load_app.state::<AppState>();
+            let state = crate::state::shared_or_die();
             let Some(db) = state.database.as_ref() else { return Vec::new() };
             let Ok(db) = db.lock() else { return Vec::new() };
             memory::live_gallery(db.connection(), &id, in_person).unwrap_or_default()
@@ -75,8 +75,8 @@ fn names_hook(app: &AppHandle, meeting_id: &str, in_person: bool, by_tags: bool)
 
 /// Starts the worker for a meeting that is beginning, when the setting is on
 /// and the model is there. The choice holds for the whole meeting. `in_person`: the audio is the room's.
-pub fn start_for_meeting(app: &AppHandle, in_person: bool) -> Option<Arc<LiveDiarizer>> {
-    let state = app.state::<AppState>();
+pub fn start_for_meeting(app: &EventSink, in_person: bool) -> Option<Arc<LiveDiarizer>> {
+    let state = crate::state::shared_or_die();
     let mode = mode_for(state.local_diarization.load(Ordering::Relaxed), state.speaker_memory.load(Ordering::Relaxed))?;
     let Some(model) = model_path(&state) else {
         if mode == Mode::Labelling {
@@ -125,8 +125,8 @@ pub fn start_for_meeting(app: &AppHandle, in_person: bool) -> Option<Arc<LiveDia
 /// Starts the worker that hears the microphone of an online meeting, when speaker memory is on and the
 /// model is there: it only collects voiceprints, to learn the user's own voice after the meeting. It names no
 /// one and shows nothing. Never started for an in-person meeting.
-pub fn start_you_for_meeting(app: &AppHandle) -> Option<Arc<LiveDiarizer>> {
-    let state = app.state::<AppState>();
+pub fn start_you_for_meeting(app: &EventSink) -> Option<Arc<LiveDiarizer>> {
+    let state = crate::state::shared_or_die();
     if !state.speaker_memory.load(Ordering::Relaxed) {
         return None;
     }
@@ -159,8 +159,8 @@ async fn wait_finished(diarizer: &LiveDiarizer, deadline: std::time::Instant) {
 /// person. Runs in the background; never while another meeting is live.
 /// With speaker memory on it also stores the voiceprints, names the speakers, and learns the user's own
 /// voice from the microphone of an online meeting.
-pub fn after_meeting(app: &AppHandle, meeting_id: &str) {
-    let state = app.state::<AppState>();
+pub fn after_meeting(app: &EventSink, meeting_id: &str) {
+    let state = crate::state::shared_or_die();
     let taken = match state.live_diarizer.lock() {
         Ok(mut slot) => slot.take(),
         Err(_) => None,
@@ -181,7 +181,7 @@ pub fn after_meeting(app: &AppHandle, meeting_id: &str) {
     let app = app.clone();
     let meeting_id = meeting_id.to_string();
     let embed_only = them.as_ref().is_some_and(|d| d.is_embed_only());
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         let deadline = std::time::Instant::now() + FINISH_WAIT;
         for worker in them.iter().chain(you.iter()) {
             wait_finished(worker, deadline).await;
@@ -190,7 +190,7 @@ pub fn after_meeting(app: &AppHandle, meeting_id: &str) {
         let live = them.as_ref().and_then(|d| d.names().map(|n| n.outcome())).unwrap_or_default();
         let you_history = you.as_ref().map(|d| d.take_history()).unwrap_or_default();
         let remote_speech = you.as_ref().map(|d| d.take_other_speech()).unwrap_or_default();
-        let state = app.state::<AppState>();
+        let state = crate::state::shared_or_die();
         if (history.is_empty() && you_history.is_empty()) || state.meeting_active.load(Ordering::SeqCst) {
             // A new meeting has begun: its capture owns the CPU now.
             return;
@@ -234,7 +234,7 @@ pub fn after_meeting(app: &AppHandle, meeting_id: &str) {
             let (job_app, job_meeting) = (app.clone(), meeting_id.clone());
             let learned = tokio::task::spawn_blocking(move || learn_you(&job_app, &job_meeting, &you_history, &remote_speech)).await.unwrap_or(false);
             if learned {
-                let _ = app.emit(crate::commands::speaker_memory_commands::PEOPLE_EVENT, serde_json::json!({}));
+                let _ = app.emit(crate::events::PEOPLE_EVENT, serde_json::json!({}));
             }
         }
         if changed {
@@ -245,8 +245,8 @@ pub fn after_meeting(app: &AppHandle, meeting_id: &str) {
 
 /// Speaker memory's part of the pass after the meeting: stores the voiceprint of each speaker and
 /// matches them with the people. True when a speaker row changed.
-fn remember(app: &AppHandle, meeting_id: &str, history: &[super::pipeline::LabelledUtterance], embed_only: bool, merges: &[(usize, usize)], live: &LiveOutcome) -> bool {
-    let state = app.state::<AppState>();
+fn remember(app: &EventSink, meeting_id: &str, history: &[super::pipeline::LabelledUtterance], embed_only: bool, merges: &[(usize, usize)], live: &LiveOutcome) -> bool {
+    let state = crate::state::shared_or_die();
     let Some(db) = state.database.as_ref() else { return false };
     let Ok(db) = db.lock() else { return false };
     let source = if embed_only { memory::Source::Deepgram } else { memory::Source::Local { merges } };
@@ -260,8 +260,8 @@ fn remember(app: &AppHandle, meeting_id: &str, history: &[super::pipeline::Label
 }
 
 /// Learns the user's own voice from the microphone of an online meeting. True when a print was added.
-fn learn_you(app: &AppHandle, meeting_id: &str, you: &[super::pipeline::LabelledUtterance], remote_speech: &[(u64, u64)]) -> bool {
-    let state = app.state::<AppState>();
+fn learn_you(app: &EventSink, meeting_id: &str, you: &[super::pipeline::LabelledUtterance], remote_speech: &[(u64, u64)]) -> bool {
+    let state = crate::state::shared_or_die();
     let Some(db) = state.database.as_ref() else { return false };
     let Ok(db) = db.lock() else { return false };
     match memory::learn_you(db.connection(), meeting_id, you, remote_speech) {

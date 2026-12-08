@@ -6,6 +6,7 @@
 // Parses the JSON response for transcription text and emits TranscriptResults.
 
 use async_trait::async_trait;
+use crate::events::{Emit, EventSink};
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -144,7 +145,7 @@ fn needs_key_message() -> UserError {
 /// (`stt_connection_status` "error"), and clears it on the next success.
 #[derive(Clone)]
 struct StatusReporter {
-    app_handle: Option<tauri::AppHandle>,
+    app_handle: Option<EventSink>,
     party: String,
     failing: Arc<AtomicBool>,
 }
@@ -309,7 +310,7 @@ impl WhisperApiSTT {
     }
 
     /// App handle used to report mid-meeting failures to the UI.
-    pub fn set_app_handle(&mut self, handle: tauri::AppHandle) {
+    pub fn set_app_handle(&mut self, handle: EventSink) {
         self.reporter.app_handle = Some(handle);
     }
 

@@ -760,7 +760,7 @@ mod tests {
         // You on whisper.cpp, Them on Deepgram: the command queues it under the local one.
         let rig = rig(Arc::new(|_| Ok("m".to_string())));
         rig.live.store(true, Ordering::SeqCst);
-        let provider = crate::commands::transcript_commands::queue_provider("whisper_cpp", "deepgram");
+        let provider = crate::db::transcript_ops::queue_provider("whisper_cpp", "deepgram");
         let job = rig.engine.enqueue_for_meeting(JobKind::Retranscribe, Some(provider), &serde_json::json!({ "meeting_id": "m1" }), "m1").unwrap().unwrap();
         assert!(rig.engine.view(&job).local);
         assert!(!rig.engine.has_ready_job());

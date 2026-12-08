@@ -158,7 +158,7 @@ fn foreign_canaries(text: &str, allowed: &[char]) -> Vec<char> {
 }
 
 impl Emitter for Events {
-    fn emit(&self, event: &str, payload: Value) {
+    fn emit_value(&self, event: &str, payload: Value) {
         if event == "brief_sheet" && !payload["sheet"].is_null() {
             let watch = self.watch.lock().unwrap().clone();
             if let Some((conn, meeting)) = watch {

@@ -221,7 +221,7 @@ pub const TICK_EVERY: Duration = Duration::from_secs(15);
 
 /// Runs [`IdleUnloadManager::tick`] every [`TICK_EVERY`] for as long as the app lives.
 pub fn spawn_timer(manager: Arc<IdleUnloadManager>) {
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         let mut interval = tokio::time::interval(TICK_EVERY);
         loop {
             interval.tick().await;

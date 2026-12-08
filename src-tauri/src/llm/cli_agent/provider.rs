@@ -19,6 +19,7 @@
 //! `create_provider` needs no access to `AppState`.
 
 use super::detect::{claude_status, find_current_claude, outdated_error, ClaudeBinaryError, ClaudeLogin};
+use crate::events::EventSink;
 use super::models::ModelCatalog;
 use super::status::probe_kind;
 use super::CliAgentKind;
@@ -34,7 +35,7 @@ use crate::state::AppState;
 use crate::user_error::UserError;
 use std::sync::Arc;
 use std::time::Instant;
-use tauri::Manager;
+
 
 /// System prompt of the Utility session. Requests are unrelated to each other
 /// (translation, knowledge-base test, wizard), so earlier turns must not leak
@@ -209,7 +210,7 @@ pub async fn ask_utility(
     };
     if recycle {
         if let Some(old) = manager.retire_if_idle(&key) {
-            tauri::async_runtime::spawn(async move { old.close().await });
+            tokio::spawn(async move { old.close().await });
         }
     }
     result
@@ -352,18 +353,11 @@ impl LLMProvider for CliAgentProvider {
         messages: Vec<LLMMessage>,
         _model: &str,
         params: GenerationParams,
-        app_handle: tauri::AppHandle,
+        app_handle: EventSink,
         sink: Option<TokenSink>,
     ) -> Result<CompletionStats, LLMError> {
         let start = Instant::now();
-        let manager = match app_handle.try_state::<AppState>() {
-            Some(state) => state.agent_sessions.clone(),
-            None => {
-                let msg = "CLI agent sessions are not initialized";
-                emit_error(&app_handle, &params, msg);
-                return Err(LLMError::NotConfigured(msg.to_string()));
-            }
-        };
+        let manager = crate::state::shared_or_die().agent_sessions.clone();
         if manager.settings().active() != self.kind {
             let msg = format!("{} is not the active provider", self.kind.display_name());
             emit_error(&app_handle, &params, &msg);

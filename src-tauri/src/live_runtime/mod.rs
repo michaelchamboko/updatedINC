@@ -22,6 +22,7 @@ pub mod state;
 #[cfg(test)]
 mod tests;
 
+use crate::events::Emit;
 use crate::live_common::Clock;
 use crate::live_notes::engine::TranscriptLine;
 use crate::live_runtime::brief::{BriefCmd, BriefHandle, BriefParams};
@@ -51,7 +52,7 @@ struct GuardedEmitter {
 }
 
 impl Emitter for GuardedEmitter {
-    fn emit(&self, event: &str, payload: Value) {
+    fn emit_value(&self, event: &str, payload: Value) {
         if let Some(id) = payload.get("meeting_id").and_then(Value::as_str) {
             if self.deleted.lock().map(|d| d.contains(id)).unwrap_or(false) {
                 return;

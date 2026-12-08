@@ -2,6 +2,7 @@
 // Used by: OpenAI, Groq, OpenRouter, LM Studio
 
 use futures::StreamExt;
+use crate::events::EventSink;
 use serde_json::json;
 use std::time::Instant;
 
@@ -189,7 +190,7 @@ impl LLMProvider for OpenAICompatClient {
         mut messages: Vec<LLMMessage>,
         model: &str,
         params: GenerationParams,
-        app_handle: tauri::AppHandle,
+        app_handle: EventSink,
         sink: Option<TokenSink>,
     ) -> Result<CompletionStats, LLMError> {
         let url = format!("{}/chat/completions", self.config.base_url);

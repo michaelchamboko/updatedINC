@@ -12,6 +12,7 @@
 // that ships with Windows 10/11. No downloads needed if the language pack is installed.
 
 use async_trait::async_trait;
+use crate::events::EventSink;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -44,7 +45,7 @@ pub struct WindowsNativeSTT {
     /// Which input mode this instance uses
     input_mode: SapiInputMode,
     /// App handle for emitting status events to the frontend
-    app_handle: Option<tauri::AppHandle>,
+    app_handle: Option<EventSink>,
     /// Party label for status events ("You" or "Them")
     party: String,
 }
@@ -94,7 +95,7 @@ impl WindowsNativeSTT {
     }
 
     /// Set the Tauri app handle for emitting status events.
-    pub fn set_app_handle(&mut self, handle: tauri::AppHandle) {
+    pub fn set_app_handle(&mut self, handle: EventSink) {
         self.app_handle = Some(handle);
     }
 
@@ -310,7 +311,7 @@ fn check_speech_recognizer_available(_language: &str) -> bool {
 
 /// Emit a status event from the recognition thread.
 /// Also emits an stt_debug event for the DevLog panel.
-fn emit_thread_status(app_handle: &Option<tauri::AppHandle>, party: &str, status: &str, message: Option<String>) {
+fn emit_thread_status(app_handle: &Option<EventSink>, party: &str, status: &str, message: Option<String>) {
     if let Some(ref handle) = app_handle {
         let mut event = serde_json::json!({
             "provider": "windows_native",
@@ -336,7 +337,7 @@ fn emit_thread_status(app_handle: &Option<tauri::AppHandle>, party: &str, status
 /// Emit an error status from the recognition thread whose message is a coded `UserError`
 /// (the window words it in its own language), and log it to the DevLog.
 #[cfg(target_os = "windows")]
-fn emit_thread_error(app_handle: &Option<tauri::AppHandle>, party: &str, error: &crate::user_error::UserError) {
+fn emit_thread_error(app_handle: &Option<EventSink>, party: &str, error: &crate::user_error::UserError) {
     if let Some(ref handle) = app_handle {
         let event = super::status_json("windows_native", party, "error", error);
         crate::events::emit_payload(handle, "stt_connection_status", &event);
@@ -354,7 +355,7 @@ fn recognition_thread_main(
     input_mode: SapiInputMode,
     audio_rx: std::sync::mpsc::Receiver<Vec<i16>>,
     result_tx: mpsc::Sender<TranscriptResult>,
-    app_handle: Option<tauri::AppHandle>,
+    app_handle: Option<EventSink>,
     party: String,
 ) {
     log::info!("Recognition thread started (mode: {:?})", input_mode);
@@ -386,7 +387,7 @@ fn run_windows_speech_recognizer(
     stop_flag: &Arc<AtomicBool>,
     language: &str,
     result_tx: &mpsc::Sender<TranscriptResult>,
-    app_handle: &Option<tauri::AppHandle>,
+    app_handle: &Option<EventSink>,
     party: &str,
 ) -> bool {
     use windows::core::HSTRING;

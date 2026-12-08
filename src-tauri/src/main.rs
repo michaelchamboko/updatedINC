@@ -12,5 +12,12 @@ fn main() {
     if nexq_lib::meetings_mcp::is_mcp_mode(std::env::args_os()) {
         std::process::exit(nexq_lib::meetings_mcp::run_stdio());
     }
-    nexq_lib::run()
+    #[cfg(feature = "gui")]
+    {
+        nexq_lib::run();
+    }
+    #[cfg(not(feature = "gui"))]
+    {
+        nexq_lib::run_headless();
+    }
 }

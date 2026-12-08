@@ -2525,7 +2525,7 @@ async fn every_streamed_token_names_its_chat_and_its_request() {
 /// The central rule, driven with what each command really changes and really touches.
 #[test]
 fn every_committed_change_cancels_the_background_runs_whose_consent_it_ended() {
-    use crate::commands::workspace_commands::{cancel_after_commit, delete_touch, move_touch, Touch};
+    use crate::workspace::touch::{cancel_after_commit, delete_touch, move_touch, Touch};
     use crate::live_runtime::memory::register_test_run;
     use crate::workspace::types::{DeleteMode, WorkspacePatch};
 

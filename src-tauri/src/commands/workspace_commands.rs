@@ -1,3 +1,4 @@
+pub use crate::workspace::payloads::{MemoryChanged, NoteText, WorkspacesChanged};
 //! IPC for workspaces: CRUD, the library, a meeting's scope, talking points
 //! and memory. Everything here is data; no AI call is made.
 //!
@@ -6,6 +7,7 @@
 //! restarts the sessions of both (so revoking access reaches the sessions that
 //! had it). A test lists the mutating commands and fails if one does not.
 
+use crate::events::Emit;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

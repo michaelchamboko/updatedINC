@@ -6,8 +6,7 @@
 
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_store::StoreExt;
+use crate::events::{Emit, EventSink};
 
 use super::engine::{execute, Env};
 use super::{meeting_has_job, Busy, RetentionSettings, SystemTrash, Totals};
@@ -26,16 +25,21 @@ const KEY: &str = "retention";
 pub const RUN_EVENT: &str = "retention_run_complete";
 
 /// The saved setting. Never saved, unreadable or newer than this build: keep everything.
-pub fn read_settings(app: &AppHandle) -> RetentionSettings {
-    RetentionSettings::from_config(app.store(STORE_FILE).ok().and_then(|s| s.get(KEY)))
+pub fn read_settings(_app: &EventSink) -> RetentionSettings {
+    let path = crate::app_paths::data_dir().join(STORE_FILE);
+    let value = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|json| json.get(KEY).cloned());
+    RetentionSettings::from_config(value)
 }
 
 /// What the running app says is in use.
-pub struct AppBusy(pub AppHandle);
+pub struct AppBusy(pub EventSink);
 
 impl Busy for AppBusy {
     fn all(&self) -> bool {
-        let state = self.0.state::<AppState>();
+        let state = crate::state::shared_or_die();
         state.meeting_active.load(std::sync::atomic::Ordering::SeqCst)
             || state.live_meeting.lock().map(|m| m.is_some()).unwrap_or(true)
             || state.pending_recording.lock().map(|p| p.is_some()).unwrap_or(true)
@@ -43,15 +47,15 @@ impl Busy for AppBusy {
     }
 
     fn meeting(&self, meeting_id: &str) -> bool {
-        let state = self.0.state::<AppState>();
+        let state = crate::state::shared_or_die();
         let live = state.live_meeting.lock().map(|m| m.as_ref().is_some_and(|m| m.id == meeting_id)).unwrap_or(true);
         live || meeting_has_job(meeting_id)
     }
 }
 
 /// Starts the background schedule.
-pub fn spawn(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
+pub fn spawn(app: EventSink) {
+    tokio::spawn(async move {
         tokio::time::sleep(FIRST_RUN).await;
         loop {
             run_scheduled(&app).await;
@@ -60,7 +64,7 @@ pub fn spawn(app: AppHandle) {
     });
 }
 
-async fn run_scheduled(app: &AppHandle) {
+async fn run_scheduled(app: &EventSink) {
     if read_settings(app).keeps_everything() {
         return;
     }
@@ -81,8 +85,8 @@ async fn run_scheduled(app: &AppHandle) {
 }
 
 /// One run with the real database, trash and Delete path. Blocking.
-fn run_now(app: &AppHandle, settings: &RetentionSettings) -> Totals {
-    let state = app.state::<AppState>();
+fn run_now(app: &EventSink, settings: &RetentionSettings) -> Totals {
+    let state = crate::state::shared_or_die();
     let Some(db) = state.database.clone() else {
         return Totals::default();
     };
@@ -98,8 +102,12 @@ fn run_now(app: &AppHandle, settings: &RetentionSettings) -> Totals {
     let env = Env { dir: &dir, trasher: &SystemTrash, busy: &busy, now: chrono::Utc::now() };
     // The same path as the Delete button: rows of every table, workspace and chat data.
     let mut delete = |id: &str| {
-        let handle = app.clone();
-        tauri::async_runtime::block_on(crate::commands::meeting_commands::delete_meeting(id.to_string(), handle.state::<AppState>(), handle.clone())).map_err(String::from)
+        let state = crate::state::shared_or_die();
+        let Some(db) = state.database.as_ref() else {
+            return Err("The meetings file is not open.".to_string());
+        };
+        let guard = db.lock().map_err(|_| "The meetings file is busy.".to_string())?;
+        crate::db::meetings::delete_meeting(guard.connection(), id).map_err(|e| e.to_string())
     };
     execute(&lender, settings, &env, &mut delete)
 }

@@ -1,3 +1,4 @@
+use crate::events::Emit;
 use std::sync::atomic::{AtomicBool, Ordering};
 use crate::user_error::UserError;
 use std::sync::Arc;

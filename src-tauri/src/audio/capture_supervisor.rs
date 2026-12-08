@@ -17,6 +17,7 @@
 //! ([`CaptureOpener`]) and the time ([`Clock`]) are injected, so tests drive it
 //! without hardware or waiting.
 
+use crate::events::Emit;
 use crate::user_error::UserError;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
