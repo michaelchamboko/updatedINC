@@ -14,6 +14,7 @@ from typing import Any
 from nexq_ui.facade import (
     ErrorBody,
     Event,
+    FacadeClient,
     HandshakeResult,
     Request,
     Response,
@@ -199,8 +200,6 @@ def test_fake_sidecar_handshake_matches_golden() -> None:
     server = FakeSidecar(server_version="3.7.0")
     server.start()
     try:
-        from nexq_ui.facade import FacadeClient
-
         with FacadeClient(server.port) as client:
             result = client.handshake()
         golden = load_golden("facade_response_handshake")["result"]
@@ -213,6 +212,7 @@ def test_fake_sidecar_handshake_matches_golden() -> None:
         assert result.client_version == golden["client_version"]
     finally:
         server.stop()
+
 
 def test_shape_change_without_golden_update_fails() -> None:
     """A field added to an encoder (not the golden) is drift and must fail."""

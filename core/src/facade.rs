@@ -791,4 +791,26 @@ mod tests {
             assert!(path.exists(), "missing golden {}", path.display());
         }
     }
+
+    #[test]
+    fn every_facade_golden_is_listed() {
+        let listed: std::collections::HashSet<&str> = REQUEST_GOLDENS
+            .iter()
+            .chain(RESPONSE_GOLDENS)
+            .chain(EVENT_GOLDENS)
+            .copied()
+            .collect();
+        for entry in std::fs::read_dir(crate::contract::fixtures_dir()).unwrap().flatten() {
+            let path = entry.path();
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if stem.starts_with("facade_") {
+                assert!(
+                    listed.contains(stem),
+                    "golden {stem}.json is not in REQUEST/RESPONSE/EVENT_GOLDENS"
+                );
+            }
+        }
+    }
 }
