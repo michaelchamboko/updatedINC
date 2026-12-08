@@ -58,6 +58,7 @@ pub mod workspace_search;
 pub mod workspace_memory;
 
 use state::AppState;
+#[cfg(feature = "gui")]
 use std::sync::{Arc, Mutex};
 
 
@@ -162,6 +163,7 @@ use commands::workspace_commands;
 /// Reads the text of documents that were saved before the text was kept, one
 /// by one off the main thread. The text is saved so the next start reads
 /// nothing; a file that can't be read leaves its row, shown as missing.
+#[cfg(feature = "gui")]
 fn read_documents_in_background(
     docs: Vec<context::ContextResource>,
     db_arc: Arc<Mutex<db::DatabaseManager>>,

@@ -7,8 +7,12 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex, OnceLock,
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
+
+// Only the gui `azure_mai_read` command stamps silence frames with wall-clock time.
+#[cfg(feature = "gui")]
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -16,8 +20,6 @@ use crate::events::EventSink;
 
 #[cfg(not(feature = "gui"))]
 type Channel<T> = std::sync::mpsc::Sender<T>;
-#[cfg(not(feature = "gui"))]
-type Response = Vec<u8>;
 #[cfg(feature = "gui")]
 use tauri::{ipc::{Channel, Response}, Manager, State};
 use tokio::{
@@ -38,6 +40,8 @@ const STOP_LIMIT: Duration = Duration::from_secs(4);
 // the launcher can dispose the test recognizer before the command returns.
 const PROBE_LIMIT: Duration = Duration::from_secs(23);
 const AUDIO_QUEUE: usize = 32;
+// Only the gui `azure_mai_read` command waits this long for PCM before returning silence.
+#[cfg(feature = "gui")]
 const SILENCE_TICK: Duration = Duration::from_millis(200);
 const HOST_START_LIMIT: Duration = Duration::from_secs(12);
 const HOST_IDLE_LIMIT: Duration = Duration::from_secs(6);
@@ -52,6 +56,9 @@ type SttError = Box<dyn std::error::Error + Send + Sync>;
 
 #[derive(Clone)]
 struct Config {
+    // Read by the gui `azure_mai_token` command and the settings tests; the
+    // headless lib target never reads it after validation.
+    #[allow(dead_code)]
     key: String,
     region: String,
     language: Option<String>,
@@ -135,8 +142,13 @@ impl Failure {
 }
 
 struct Link {
+    // Read by the gui `azure_mai_token` / `azure_mai_read` commands.
+    #[allow(dead_code)]
     config: Config,
+    #[allow(dead_code)]
     pcm: AsyncMutex<mpsc::Receiver<Vec<u8>>>,
+    // Keep-alive for the event channel: dropping the sender would close it.
+    #[allow(dead_code)]
     events: mpsc::Sender<SdkEvent>,
     last_read: Mutex<Option<Instant>>,
 }
@@ -156,6 +168,8 @@ pub fn mai_bridge() -> &'static MaiBridge {
 }
 
 impl MaiBridge {
+    // Only the gui `azure_mai_read` / `azure_mai_token` commands look sessions up by id.
+    #[cfg(feature = "gui")]
     fn link(&self, id: Uuid) -> Result<Arc<Link>, crate::user_error::UserError> {
         self.sessions
             .lock()
@@ -563,6 +577,8 @@ fn pcm_frame(timestamp_ms: u64, samples: &[i16]) -> Vec<u8> {
     frame
 }
 
+// Used by the gui `azure_mai_read` command and its unit test.
+#[cfg(any(test, feature = "gui"))]
 fn drain_pcm_batch(mut frame: Vec<u8>, source: &mut mpsc::Receiver<Vec<u8>>) -> Vec<u8> {
     // A WebView IPC round trip can be slower than a device callback. Send any
     // PCM that arrived during the previous round trip with the next chunk,

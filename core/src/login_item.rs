@@ -27,7 +27,9 @@ pub const AUTOSTART_ARG: &str = "--autostart";
 pub const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 /// The key of the saved settings that holds the switch (Settings > General).
+#[cfg(feature = "gui")]
 const SETTING_KEY: &str = "startOnLogin";
+#[cfg(feature = "gui")]
 const STORE_FILE: &str = "config.json";
 
 /// Whether this process was started by the login item (argv holds [`AUTOSTART_ARG`]).
@@ -121,7 +123,7 @@ pub fn apply<K: RunEntries>(key: &mut K, name: &str, exe: &Path, enabled: bool) 
 
 /// The file a login must start. Run as an AppImage, that is the AppImage, not the binary inside
 /// the temporary mount it runs from (the mount is gone at the next login).
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "gui"))]
 fn startup_file() -> Result<std::path::PathBuf, String> {
     if let Some(appimage) = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from).filter(|p| p.is_absolute() && p.is_file()) {
         return Ok(appimage);
@@ -129,7 +131,7 @@ fn startup_file() -> Result<std::path::PathBuf, String> {
     std::env::current_exe().map_err(|e| format!("cannot find NexQ's own file: {e}"))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(not(target_os = "linux"), feature = "gui"))]
 fn startup_file() -> Result<std::path::PathBuf, String> {
     std::env::current_exe().map_err(|e| format!("cannot find NexQ's own file: {e}"))
 }
@@ -143,23 +145,24 @@ fn this_run(app: &tauri::AppHandle) -> Result<(String, std::path::PathBuf), Stri
 }
 
 /// A development build (`tauri dev`) must not put its debug exe in the real app's login item.
+#[cfg(feature = "gui")]
 fn skipped_in_dev_build() -> bool {
     cfg!(debug_assertions)
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "gui"))]
 fn apply_to_registry(name: &str, exe: &Path, enabled: bool) -> Result<Applied, String> {
     let mut key = windows_run::UserRunKey::new(RUN_SUBKEY);
     apply(&mut key, name, exe, enabled)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "gui"))]
 fn apply_to_registry(name: &str, exe: &Path, enabled: bool) -> Result<Applied, String> {
     let mut folder = xdg_autostart::AutostartFolder::of_user()?;
     apply(&mut folder, name, exe, enabled)
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(all(not(any(windows, target_os = "linux")), feature = "gui"))]
 fn apply_to_registry(_name: &str, _exe: &Path, _enabled: bool) -> Result<Applied, String> {
     // Windows and Linux only for now: the setting is saved and shown, nothing else registers a login item.
     Ok(Applied::Unchanged)
@@ -355,7 +358,9 @@ mod xdg_autostart {
     }
 }
 
-#[cfg(windows)]
+// Registry helpers for the login item: used by `apply_to_registry` (gui) and
+// the round-trip tests below. Compiled out of the headless lib target.
+#[cfg(all(windows, any(test, feature = "gui")))]
 mod windows_run {
     use super::RunEntries;
     use windows::core::HSTRING;

@@ -24,6 +24,7 @@ use self::fallback_cred as backend;
 
 /// A failure of the credential store as a message for the user: a sentence of the manager's own (a bad
 /// name) keeps its code, anything else is the system's reason inside `fallback`.
+#[cfg(feature = "gui")]
 pub(crate) fn coded(e: String, fallback: impl FnOnce(String) -> crate::user_error::UserError) -> crate::user_error::UserError {
     let known = crate::user_error::UserError::from(e.clone());
     if known.code.is_empty() {
