@@ -194,9 +194,7 @@ fn handle(app: &AppHandle, event: TrackerEvent) {
                 AppPolicy::Off => with_detector(|d| d.tracker.prompt_closed()),
                 AppPolicy::Ask => {
                     with_detector(|d| d.island = Island::Offer);
-                    if let Err(e) = emit_meeting_prompt(app) {
-                        log::warn!("Couldn't show the meeting prompt: {e}");
-                    }
+                    emit_meeting_prompt(app);
                     let _ = app.emit("meeting_detected", prompt_info(meeting));
                 }
                 AppPolicy::Auto => {
@@ -224,9 +222,7 @@ fn handle_auto_end(app: &AppHandle, event: AutoEndEvent) {
                 d.island = Island::Ending(Linked { meeting_id, call }, now + END_COUNTDOWN);
                 d.island.pill(now)
             });
-            if let Err(e) = emit_meeting_prompt(app) {
-                log::warn!("Couldn't show the call-ended notice: {e}");
-            }
+            emit_meeting_prompt(app);
             let _ = app.emit("meeting_island", pill);
         }
         AutoEndEvent::Cancelled => {
@@ -257,9 +253,8 @@ fn stop_meeting(app: &AppHandle) {
 }
 
 /// Tell the UI a meeting was detected. Python owns the prompt window.
-fn emit_meeting_prompt(app: &AppHandle) -> tauri::Result<()> {
+fn emit_meeting_prompt(app: &AppHandle) {
     let _ = app.emit("meeting_prompt_show", ());
-    Ok(())
 }
 
 /// Hide the offer (the prompt asking to start), if that is what is up.
@@ -339,9 +334,7 @@ pub async fn detected_meeting_started(app: AppHandle, meeting_id: String, detect
         d.island = Island::Started(Linked { meeting_id, call: detected });
         d.island.pill(Instant::now())
     });
-    if let Err(e) = emit_meeting_prompt(&app) {
-        log::warn!("Couldn't show the meeting-started pill: {e}");
-    }
+    emit_meeting_prompt(&app);
     let _ = app.emit("meeting_island", pill);
 }
 
@@ -472,7 +465,7 @@ mod tests {
     fn no_plain_command_builds_a_window() {
         let mut files = Vec::new();
         rust_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
-        let builds = ["prompt_window(", "WebviewWindowBuilder", "WindowBuilder::", "WebviewBuilder::"];
+        let builds = ["show_prompt(", "prompt_window(", "WebviewWindowBuilder", "WindowBuilder::", "WebviewBuilder::"];
         let mut offenders = Vec::new();
         for file in files {
             let source = std::fs::read_to_string(&file).unwrap();

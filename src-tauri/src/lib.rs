@@ -727,8 +727,6 @@ pub fn run() {
             login_item::launched_hidden,
             // == COMMANDS: screen capture ==
             screen_capture_commands::capture_screen_under_cursor,
-            // == COMMANDS: stealth ==
-            // == COMMANDS: keep on top ==
             log_commands::get_log_info,
             log_commands::set_verbose_logging,
             log_commands::open_log_folder,
@@ -743,7 +741,6 @@ pub fn run() {
             meeting_detect::detected_meeting_started,
             meeting_detect::keep_meeting_going,
             meeting_detect::end_detected_meeting_now,
-            // == COMMANDS: tray ==
             // == COMMANDS: gemini cache ==
             gemini_cache_commands::create_gemini_context_cache,
             gemini_cache_commands::delete_gemini_context_cache,

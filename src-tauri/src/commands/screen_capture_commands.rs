@@ -161,12 +161,10 @@ pub fn encode_png(frame: Frame, max_edge: u32) -> Result<(Vec<u8>, Timings), Use
     Ok((out.into_inner(), timings))
 }
 
-/// Whether `label` may capture: only the overlay window, and only during a
-/// meeting (the shortcut is held by the overlay for the meeting's length).
-pub fn check_allowed(label: &str, meeting_active: bool) -> Result<(), UserError> {
-    if label != "overlay" {
-        return Err(UserError::new("screen.overlayOnly"));
-    }
+/// Whether a capture is allowed: only during a meeting (the shortcut is held
+/// for the meeting's length). The Sidecar is headless; the Facade authorizes
+/// the caller later. This keeps the domain rule that capture is meeting-only.
+pub fn check_allowed(meeting_active: bool) -> Result<(), UserError> {
     if !meeting_active {
         return Err(UserError::new("screen.meetingOnly"));
     }
@@ -174,13 +172,13 @@ pub fn check_allowed(label: &str, meeting_active: bool) -> Result<(), UserError>
 }
 
 /// Captures the screen under the mouse pointer and returns it as PNG bytes
-/// (at most 1568 px on the long edge). Only the overlay may ask, during a
-/// meeting. Errors are messages to show.
+/// (at most 1568 px on the long edge). Allowed only during a meeting.
+/// Errors are messages to show.
 #[command]
 pub async fn capture_screen_under_cursor(
     state: State<'_, AppState>,
 ) -> Result<tauri::ipc::Response, UserError> {
-    if let Err(refusal) = check_allowed("sidecar", state.meeting_active.load(Ordering::SeqCst)) {
+    if let Err(refusal) = check_allowed(state.meeting_active.load(Ordering::SeqCst)) {
         log::warn!("screen capture refused: {refusal}");
         return Err(refusal);
     }
@@ -495,10 +493,8 @@ mod tests {
 
     #[test]
     fn only_the_overlay_during_a_meeting_may_capture() {
-        assert!(check_allowed("overlay", true).is_ok());
-        assert!(check_allowed("overlay", false).is_err());
-        assert!(check_allowed("launcher", true).is_err());
-        assert!(check_allowed("", true).is_err());
+        assert!(check_allowed(true).is_ok());
+        assert!(check_allowed(false).is_err());
     }
 
     /// Release timing of grab + convert + resize + encode on every monitor

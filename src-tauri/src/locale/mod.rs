@@ -15,7 +15,7 @@ use std::sync::RwLock;
 
 include!(concat!(env!("OUT_DIR"), "/tray_catalog.rs"));
 
-/// Every message the tray can show.
+/// Every message the Rust side can show outside its own process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Msg {
     OpenDashboard,
@@ -127,9 +127,9 @@ pub fn set_language(code: &str) -> String {
     next.to_string()
 }
 
-/// Sets the language from the saved `uiLanguage` setting (`config.json`) when the app starts, so the tray, the
-/// window titles and the dialogs are in the right language before any window has loaded and called
-/// `set_ui_language`. A config saved before the setting existed has no such key, and a missing, unknown or
+/// Sets the language from the saved `uiLanguage` setting (`config.json`) when the app starts,
+/// so native dialogs are in the right language. A config saved before the setting existed has
+/// no such key, and a missing, unknown or
 /// non-text value is English, as it is in the window.
 pub fn seed_language(saved: Option<&serde_json::Value>) -> String {
     set_language(saved.and_then(|v| v.as_str()).unwrap_or(""))

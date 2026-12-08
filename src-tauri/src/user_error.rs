@@ -17,8 +17,8 @@
 //! a command moves over one error at a time: change its error type, and the `String` errors it
 //! already returns keep working.
 //!
-//! Text for people that only Rust shows (the tray, the file picker titles, the title of the
-//! meeting-detected window) is in `src-tauri/locales/<lang>/tray.json` (`crate::locale`).
+//! Text for people that only Rust shows (the file picker titles and other
+//! native dialogs) is in `src-tauri/locales/<lang>/tray.json` (`crate::locale`).
 //! Text only for the log stays English and is not a `UserError`.
 
 use serde::{Deserialize, Serialize};
