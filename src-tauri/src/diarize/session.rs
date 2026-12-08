@@ -245,7 +245,7 @@ pub fn after_meeting(app: &EventSink, meeting_id: &str) {
 
 /// Speaker memory's part of the pass after the meeting: stores the voiceprint of each speaker and
 /// matches them with the people. True when a speaker row changed.
-fn remember(app: &EventSink, meeting_id: &str, history: &[super::pipeline::LabelledUtterance], embed_only: bool, merges: &[(usize, usize)], live: &LiveOutcome) -> bool {
+fn remember(_app: &EventSink, meeting_id: &str, history: &[super::pipeline::LabelledUtterance], embed_only: bool, merges: &[(usize, usize)], live: &LiveOutcome) -> bool {
     let state = crate::state::shared_or_die();
     let Some(db) = state.database.as_ref() else { return false };
     let Ok(db) = db.lock() else { return false };
@@ -260,7 +260,7 @@ fn remember(app: &EventSink, meeting_id: &str, history: &[super::pipeline::Label
 }
 
 /// Learns the user's own voice from the microphone of an online meeting. True when a print was added.
-fn learn_you(app: &EventSink, meeting_id: &str, you: &[super::pipeline::LabelledUtterance], remote_speech: &[(u64, u64)]) -> bool {
+fn learn_you(_app: &EventSink, meeting_id: &str, you: &[super::pipeline::LabelledUtterance], remote_speech: &[(u64, u64)]) -> bool {
     let state = crate::state::shared_or_die();
     let Some(db) = state.database.as_ref() else { return false };
     let Ok(db) = db.lock() else { return false };

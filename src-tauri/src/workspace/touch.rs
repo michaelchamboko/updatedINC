@@ -9,15 +9,15 @@ use super::store;
 /// material), workspaces whose chats only are affected, and single meetings.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Touch {
-    workspaces: Vec<String>,
-    chats_of: Vec<String>,
-    meetings: Vec<String>,
+    pub(crate) workspaces: Vec<String>,
+    pub(crate) chats_of: Vec<String>,
+    pub(crate) meetings: Vec<String>,
     /// Workspaces whose consent switches (memory suggestions, archived) may have
     /// changed although no session restarts: background runs are checked against them.
-    consent: Vec<String>,
+    pub(crate) consent: Vec<String>,
     /// The change takes access away whatever the views say (an opt-out): every
     /// dependent restarts at once.
-    revoke: bool,
+    pub(crate) revoke: bool,
 }
 
 impl Touch {
@@ -37,7 +37,7 @@ impl Touch {
         Self { meetings: vec![id.to_string()], ..Self::default() }
     }
 
-    /// `Touch::ws(id)` when `yes`, nothing otherwise.
+    /// `Touch::ws(id)` when `yes`; otherwise only the consent flag for `id`.
     pub fn ws_if(yes: bool, id: &str) -> Self {
         if yes { Self::ws(id) } else { Self { consent: vec![id.to_string()], ..Self::default() } }
     }
@@ -51,12 +51,6 @@ impl Touch {
         self
     }
 
-    /// Marks the change as taking access away, as a backstop over the views.
-    #[allow(dead_code)] // a change that is a revocation whatever the views say (kept for the next one)
-    pub fn revoking(mut self) -> Self {
-        self.revoke = true;
-        self
-    }
 }
 
 /// The one rule for background runs tied to consent (memory suggestions), applied

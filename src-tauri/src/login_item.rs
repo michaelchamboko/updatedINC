@@ -16,7 +16,6 @@
 //! against an in-memory fake, never against the real `Run` key or the real autostart folder.
 
 use std::ffi::OsStr;
-use crate::events::EventSink;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 

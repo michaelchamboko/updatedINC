@@ -227,7 +227,6 @@ impl Drop for Session {
 }
 
 #[cfg(feature = "gui")]
-#[cfg_attr(feature = "gui", tauri::command)]
 pub fn azure_mai_register(
     bridge: State<'_, MaiBridge>,
     channel: Channel<Start>,
@@ -239,7 +238,6 @@ pub fn azure_mai_register(
 }
 
 #[cfg(feature = "gui")]
-#[cfg_attr(feature = "gui", tauri::command)]
 pub async fn azure_mai_read(
     bridge: State<'_, MaiBridge>,
     id: Uuid,
@@ -265,7 +263,6 @@ pub async fn azure_mai_read(
 }
 
 #[cfg(feature = "gui")]
-#[cfg_attr(feature = "gui", tauri::command)]
 pub async fn azure_mai_event(
     bridge: State<'_, MaiBridge>,
     id: Uuid,
@@ -280,7 +277,6 @@ pub async fn azure_mai_event(
 }
 
 #[cfg(feature = "gui")]
-#[cfg_attr(feature = "gui", tauri::command)]
 pub async fn azure_mai_token(
     bridge: State<'_, MaiBridge>,
     id: Uuid,
@@ -313,7 +309,6 @@ pub async fn azure_mai_token(
 }
 
 #[cfg(feature = "gui")]
-#[cfg_attr(feature = "gui", tauri::command)]
 pub async fn test_azure_mai_connection(
     app: EventSink,
     key: String,

@@ -1,4 +1,4 @@
-﻿/// Read src-tauri/locales/<code>/{language,tray}.json and write `tray_catalog.rs` into OUT_DIR: the list of
+/// Read src-tauri/locales/<code>/{language,tray}.json and write `tray_catalog.rs` into OUT_DIR: the list of
 /// languages the app knows (one per folder with a language.json) and the tray and dialog text of each
 /// language that has a tray.json. src-tauri/src/tray/catalog.rs includes it. Adding a language is adding
 /// that folder, nothing in Rust changes. Empty values mean "not translated yet" and are left out, so the

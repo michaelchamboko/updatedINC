@@ -58,14 +58,11 @@ pub mod workspace_memory;
 
 use state::AppState;
 use std::sync::{Arc, Mutex};
-#[cfg(feature = "gui")]
 
 
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: audio ==
 #[cfg(feature = "gui")]
 use commands::audio_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: stt ==
 #[cfg(feature = "gui")]
 use commands::stt_commands;
@@ -77,7 +74,6 @@ use commands::vocabulary_commands;
 use commands::import_commands;
 #[cfg(feature = "gui")]
 use commands::transcript_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: llm ==
 #[cfg(feature = "gui")]
 use commands::llm_commands;
@@ -85,39 +81,31 @@ use commands::llm_commands;
 use commands::log_commands;
 #[cfg(feature = "gui")]
 use commands::mcp_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: intelligence ==
 #[cfg(feature = "gui")]
 use commands::intelligence_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: context ==
 #[cfg(feature = "gui")]
 use commands::context_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: credentials ==
 #[cfg(feature = "gui")]
 use commands::credential_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: meetings ==
 #[cfg(feature = "gui")]
 use commands::meeting_commands;
 #[cfg(feature = "gui")]
 use commands::meeting_chat_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: settings ==
 #[cfg(feature = "gui")]
 use commands::settings_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: network ==
 #[cfg(feature = "gui")]
 use commands::calendar_commands;
 #[cfg(feature = "gui")]
 use commands::network_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: personal sources ==
 #[cfg(feature = "gui")]
 use commands::sources_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: models ==
 #[cfg(feature = "gui")]
 use commands::diarization_commands;
@@ -127,53 +115,41 @@ use commands::speaker_memory_commands;
 use commands::speakers_job_commands;
 #[cfg(feature = "gui")]
 use commands::model_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: screen capture ==
 #[cfg(feature = "gui")]
 use commands::screen_capture_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: gemini cache ==
 #[cfg(feature = "gui")]
 use commands::gemini_cache_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: rag ==
 #[cfg(feature = "gui")]
 use commands::rag_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: recording ==
 #[cfg(feature = "gui")]
 use commands::recording_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: retention ==
 #[cfg(feature = "gui")]
 use commands::retention_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: stats ==
 #[cfg(feature = "gui")]
 use commands::stats_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: translation ==
 #[cfg(feature = "gui")]
 use commands::translation_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: translation models ==
 #[cfg(feature = "gui")]
 use commands::translation_model_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: updater ==
 #[cfg(feature = "gui")]
 use commands::updater_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: claude cli ==
 #[cfg(feature = "gui")]
 use commands::claude_cli_commands;
 #[cfg(feature = "gui")]
 use commands::cli_agent_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: database recovery ==
 #[cfg(feature = "gui")]
 use commands::db_recovery_commands;
-#[cfg(feature = "gui")]
 // == MODULE COMMANDS: workspaces ==
 #[cfg(feature = "gui")]
 use commands::workspace_chat_commands;

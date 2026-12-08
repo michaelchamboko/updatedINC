@@ -279,7 +279,6 @@ fn close_island(app: &EventSink) {
 }
 
 /// Apply the user's settings (pushed by the UI on load and on change).
-#[cfg_attr(feature = "gui", tauri::command)]
 pub fn set_meeting_detection_config(app: EventSink, config: MeetingDetectionConfig) {
     let turned_off = !config.enabled;
     with_detector(|d| d.config = config);
@@ -295,21 +294,18 @@ pub fn current_call() -> Option<DetectedMeeting> {
 }
 
 /// The call the prompt is about (the prompt window asks on load).
-#[cfg_attr(feature = "gui", tauri::command)]
 pub fn get_detected_meeting() -> Option<MeetingPromptInfo> {
     with_detector(|d| d.tracker.current().cloned()).map(prompt_info)
 }
 
 /// The pill the window should show, if it is one (the window asks on load,
 /// before it asks for the offer).
-#[cfg_attr(feature = "gui", tauri::command)]
 pub fn get_meeting_island() -> Option<IslandPill> {
     with_detector(|d| d.island.pill(Instant::now()))
 }
 
 /// Start was pressed on the offer: the window stays (as the pill) while the
 /// launcher starts the meeting.
-#[cfg_attr(feature = "gui", tauri::command)]
 pub fn meeting_prompt_accepted() {
     with_detector(|d| {
         d.tracker.prompt_closed();
@@ -326,7 +322,6 @@ pub fn meeting_prompt_accepted() {
 /// one, "Start automatically" never opens one) builds the window here. Building
 /// a window on the main thread from inside a command blocks that thread for good
 /// on Windows, which froze every window and left the new meeting half set up.
-#[cfg_attr(feature = "gui", tauri::command)]
 pub async fn detected_meeting_started(app: EventSink, meeting_id: String, detected: DetectedMeeting) {
     let pill = with_detector(|d| {
         d.tracker.prompt_closed();
@@ -339,14 +334,12 @@ pub async fn detected_meeting_started(app: EventSink, meeting_id: String, detect
 }
 
 /// "Keep going": this meeting is not ended when its call ends.
-#[cfg_attr(feature = "gui", tauri::command)]
 pub fn keep_meeting_going(app: EventSink) {
     with_detector(|d| d.auto_end.keep_going());
     close_island(&app);
 }
 
 /// "End now" while the countdown runs.
-#[cfg_attr(feature = "gui", tauri::command)]
 pub fn end_detected_meeting_now(app: EventSink) {
     with_detector(|d| d.auto_end.unlink());
     stop_meeting(&app);
@@ -355,7 +348,6 @@ pub fn end_detected_meeting_now(app: EventSink) {
 
 /// The prompt was dismissed, timed out or finished (the pill's time is up).
 /// A "Call ended" countdown is not closed this way: it asks the user.
-#[cfg_attr(feature = "gui", tauri::command)]
 pub fn dismiss_meeting_prompt(app: EventSink) {
     let ending = with_detector(|d| {
         d.tracker.prompt_closed();

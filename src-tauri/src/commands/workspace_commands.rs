@@ -24,16 +24,6 @@ use crate::workspace::access::ViewState;
 use crate::workspace::access::{self, Kind};
 use crate::workspace::{documents, meetings, memory, purge, restart, scope, sources_seed, store, talking_points};
 
-#[derive(Serialize, Clone)]
-pub(crate) struct WorkspacesChanged {
-    pub(crate) workspace_id: Option<String>,
-}
-
-#[derive(Serialize, Clone)]
-pub(crate) struct MemoryChanged {
-    pub(crate) workspace_id: String,
-}
-
 fn emit_changed(app: &AppHandle, workspace_id: Option<&str>) {
     let _ = app.emit("workspaces_changed", WorkspacesChanged { workspace_id: workspace_id.map(str::to_string) });
 }
@@ -100,59 +90,8 @@ fn live_meeting_id(state: &AppState) -> Option<String> {
 
 // ── Who depends on what changes ──────────────────────────────────────────────
 
-/// What a change touches: workspaces (every meeting and chat that uses their
-/// material), workspaces whose chats only are affected, and single meetings.
-#[derive(Debug, Default, Clone, PartialEq)]
-pub(crate) struct Touch {
-    workspaces: Vec<String>,
-    chats_of: Vec<String>,
-    meetings: Vec<String>,
-    /// Workspaces whose consent switches (memory suggestions, archived) may have
-    /// changed although no session restarts: background runs are checked against them.
-    consent: Vec<String>,
-    /// The change takes access away whatever the views say (an opt-out): every
-    /// dependent restarts at once.
-    revoke: bool,
-}
+pub(crate) use crate::workspace::touch::Touch;
 
-impl Touch {
-    pub fn none() -> Self {
-        Self::default()
-    }
-
-    pub fn ws(id: &str) -> Self {
-        Self { workspaces: vec![id.to_string()], consent: vec![id.to_string()], ..Self::default() }
-    }
-
-    pub fn chats(id: &str) -> Self {
-        Self { chats_of: vec![id.to_string()], ..Self::default() }
-    }
-
-    pub fn meeting(id: &str) -> Self {
-        Self { meetings: vec![id.to_string()], ..Self::default() }
-    }
-
-    /// `Touch::ws(id)` when `yes`, nothing otherwise.
-    pub fn ws_if(yes: bool, id: &str) -> Self {
-        if yes { Self::ws(id) } else { Self { consent: vec![id.to_string()], ..Self::default() } }
-    }
-
-    pub fn also(mut self, other: Touch) -> Self {
-        self.workspaces.extend(other.workspaces);
-        self.chats_of.extend(other.chats_of);
-        self.meetings.extend(other.meetings);
-        self.consent.extend(other.consent);
-        self.revoke |= other.revoke;
-        self
-    }
-
-    /// Marks the change as taking access away, as a backstop over the views.
-    #[allow(dead_code)] // a change that is a revocation whatever the views say (kept for the next one)
-    pub fn revoking(mut self) -> Self {
-        self.revoke = true;
-        self
-    }
-}
 
 /// The sessions that start again.
 #[derive(Debug, Default, PartialEq)]
@@ -356,32 +295,7 @@ pub(crate) fn decisions(
     out
 }
 
-/// The one rule for background runs tied to consent (memory suggestions), applied
-/// to every committed change from what it touched, never from what a command says:
-/// - a touched meeting that is gone, or whose home is no longer the workspace a run of it
-///   was started for, loses its memory runs;
-/// - a touched workspace that is now archived or gone stops its automatic memory runs;
-///   one with "suggest memory" off stops its automatic memory runs.
-///
-/// A run queued between a command's first cancel and the commit started with the old
-/// consent, so this runs again after the commit. The runs' own checks also hold.
-pub(crate) fn cancel_after_commit(conn: &Connection, _hub: &crate::workspace_chat::ChatHub, touch: &Touch, meetings: &[String]) {
-    for ws in touch.workspaces.iter().chain(touch.consent.iter()) {
-        match store::get_workspace(conn, ws) {
-            Ok(w) if !w.archived => {
-                if !w.suggest_memory {
-                    crate::live_runtime::memory::cancel_automatic_runs_of(ws);
-                }
-            }
-            // archived, deleted or unreadable
-            _ => crate::live_runtime::memory::cancel_automatic_runs_of(ws),
-        }
-    }
-    for m in meetings.iter().chain(touch.meetings.iter()) {
-        let home: Option<String> = conn.query_row("SELECT workspace_id FROM meetings WHERE id = ?1", [m], |r| r.get(0)).ok();
-        crate::live_runtime::memory::cancel_runs_where(|meeting, workspace, _| meeting == m && home.as_deref() != Some(workspace));
-    }
-}
+pub(crate) use crate::workspace::touch::cancel_after_commit;
 
 /// Second half: reads the dependents again, decides and restarts.
 pub(crate) fn finish_change(state: &AppState, app: &AppHandle, touched: &dyn Fn(&Connection) -> Touch, before: Pending, ok: bool) {
@@ -956,25 +870,9 @@ pub async fn update_workspace_note(
 
 // ── Meetings ─────────────────────────────────────────────────────────────────
 
-/// What moving a meeting touches: the meeting, the chats of the workspace it is
-/// filed in at this moment (read before the move: the one it leaves; after: the
-/// one it joins), and the chats of the destination.
-pub(crate) fn move_touch(conn: &Connection, meeting_id: &str, destination: &str) -> Touch {
-    let touch = Touch::meeting(meeting_id).also(Touch::chats(destination));
-    match store::home_of(conn, meeting_id) {
-        Ok(Some(home)) => touch.also(Touch::chats(&home)),
-        _ => touch,
-    }
-}
+pub(crate) use crate::workspace::touch::move_touch;
 
-/// What deleting a meeting touches: the meeting and the chats of its workspace.
-pub(crate) fn delete_touch(conn: &Connection, meeting_id: &str) -> Touch {
-    let touch = Touch::meeting(meeting_id);
-    match store::home_of(conn, meeting_id) {
-        Ok(Some(home)) => touch.also(Touch::chats(&home)),
-        _ => touch,
-    }
-}
+pub(crate) use crate::workspace::touch::delete_touch;
 
 #[command]
 pub async fn move_meeting(meeting_id: String, workspace_id: String, state: State<'_, AppState>, app: AppHandle) -> Result<(), UserError> {
