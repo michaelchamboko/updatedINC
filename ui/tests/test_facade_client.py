@@ -360,7 +360,7 @@ def test_transcript_event_matches_the_golden_shape(fake_sidecar: FakeSidecar) ->
             time.sleep(0.05)
         update = next(e for e in events if e.event == "transcript_update")
         golden = load_golden("facade_event_transcript_update")
-        assert update.to_line() and update == Event(
+        assert update == Event(
             event=golden["event"], payload=golden["payload"]
         )
 

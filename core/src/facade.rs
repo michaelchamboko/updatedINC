@@ -110,7 +110,7 @@ impl SideOutcome {
 /// Speaker side of a transcript segment — the golden `speaker` values
 /// (contracts/fixtures/facade_event_transcript_*.json). Shared by You (T18)
 /// and Them (T19); this ticket's seam only feeds mic speech (You).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpeakerSide {
     You,
     Them,
