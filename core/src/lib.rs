@@ -1030,4 +1030,30 @@ pub fn run_headless() {
     let _ = app_state.app_handle.set(events);
     state::install_shared(std::sync::Arc::new(app_state));
     log::info!("NexQ Native headless Sidecar ready");
+
+    // T11: serve the Facade on localhost so the PySide6 UI is a pure client.
+    // One connection at a time (the UI is the single client). Port goes to the
+    // parent on stdout as one JSON line before we block on accept.
+    match facade::FacadeTcp::bind_localhost() {
+        Ok(server) => {
+            server.report_port();
+            log::info!("Facade listening on 127.0.0.1:{}", server.port());
+            loop {
+                match server.accept() {
+                    Ok(mut conn) => {
+                        if let Err(err) = conn.serve() {
+                            log::warn!("Facade connection ended: {err}");
+                        }
+                    }
+                    Err(err) => {
+                        log::error!("Facade accept failed: {err}");
+                        break;
+                    }
+                }
+            }
+        }
+        Err(err) => {
+            log::error!("Facade TCP bind failed: {err}");
+        }
+    }
 }

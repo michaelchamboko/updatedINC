@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
+use std::net::{TcpListener, TcpStream};
 
 /// Protocol revision this Sidecar speaks.
 pub const PROTOCOL: u32 = 1;
@@ -167,37 +168,27 @@ impl Facade {
     }
 
     /// Read JSON lines from `input` until EOF, write one response line each.
-    /// Empty lines are skipped. Used by the TCP server (T11) and tests.
+    /// Empty lines are skipped. Used by tests and as the pure stream loop.
     pub fn serve(&mut self, mut input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
-        let mut buf: Vec<u8> = Vec::new();
         loop {
-            buf.clear();
-            let read = Read::take(&mut input, MAX_LINE_BYTES as u64 + 1).read_until(b'\n', &mut buf)?;
-            if read == 0 {
-                return Ok(());
-            }
-            let too_long = buf.len() > MAX_LINE_BYTES && !buf.ends_with(b"\n");
-            if too_long {
-                loop {
-                    buf.clear();
-                    let n = Read::take(&mut input, MAX_LINE_BYTES as u64).read_until(b'\n', &mut buf)?;
-                    if n == 0 || buf.ends_with(b"\n") {
-                        break;
+            match read_line(&mut input)? {
+                LineOutcome::Eof => return Ok(()),
+                LineOutcome::Empty => {}
+                LineOutcome::TooLong => {
+                    let reply = error_response(
+                        Value::Null,
+                        "request_too_large",
+                        &format!("request exceeds {MAX_LINE_BYTES} bytes"),
+                    );
+                    writeln!(output, "{}", serde_json::to_string(&reply)?)?;
+                    output.flush()?;
+                }
+                LineOutcome::Line(text) => {
+                    if let Some(line) = self.handle_line(&text) {
+                        writeln!(output, "{line}")?;
+                        output.flush()?;
                     }
                 }
-                let reply = error_response(
-                    Value::Null,
-                    "request_too_large",
-                    &format!("request exceeds {MAX_LINE_BYTES} bytes"),
-                );
-                writeln!(output, "{}", serde_json::to_string(&reply)?)?;
-                output.flush()?;
-                continue;
-            }
-            let text = String::from_utf8_lossy(&buf);
-            if let Some(line) = self.handle_line(&text) {
-                writeln!(output, "{line}")?;
-                output.flush()?;
             }
         }
     }
@@ -212,6 +203,181 @@ fn error_response(id: Value, code: &str, message: &str) -> Response {
             code: code.into(),
             message: message.into(),
         }),
+    }
+}
+
+/// Outcome of reading one Facade line from a stream.
+enum LineOutcome {
+    /// Peer closed the connection.
+    Eof,
+    /// Line exceeded [`MAX_LINE_BYTES`]; rest of the line was skipped.
+    TooLong,
+    /// One non-empty request line (may still fail JSON parse downstream).
+    Line(String),
+    /// Blank line: skip, no reply.
+    Empty,
+}
+
+/// Read one JSON-lines request. Mirrors the MCP stdio loop (line cap, skip rest).
+fn read_line(input: &mut impl BufRead) -> std::io::Result<LineOutcome> {
+    let mut buf: Vec<u8> = Vec::new();
+    let read = Read::take(&mut *input, MAX_LINE_BYTES as u64 + 1).read_until(b'\n', &mut buf)?;
+    if read == 0 {
+        return Ok(LineOutcome::Eof);
+    }
+    if buf.len() > MAX_LINE_BYTES && !buf.ends_with(b"\n") {
+        loop {
+            buf.clear();
+            let n = Read::take(&mut *input, MAX_LINE_BYTES as u64).read_until(b'\n', &mut buf)?;
+            if n == 0 || buf.ends_with(b"\n") {
+                break;
+            }
+        }
+        return Ok(LineOutcome::TooLong);
+    }
+    let text = String::from_utf8_lossy(&buf);
+    if text.trim().is_empty() {
+        Ok(LineOutcome::Empty)
+    } else {
+        Ok(LineOutcome::Line(text.into_owned()))
+    }
+}
+
+/// True when the error means the peer hung up (not a local bug).
+fn is_disconnect(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::BrokenPipe
+            | std::io::ErrorKind::UnexpectedEof
+    )
+}
+
+/// Localhost-only TCP listener for the Facade (T11).
+pub struct FacadeTcp {
+    listener: TcpListener,
+}
+
+impl FacadeTcp {
+    /// Bind `127.0.0.1` with an ephemeral port (never a public interface).
+    pub fn bind_localhost() -> std::io::Result<Self> {
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        Ok(Self { listener })
+    }
+
+    /// Port the parent process should connect to.
+    pub fn port(&self) -> u16 {
+        self.listener
+            .local_addr()
+            .map(|addr| addr.port())
+            .unwrap_or(0)
+    }
+
+    /// Bound address (always `127.0.0.1:<port>`).
+    pub fn local_addr(&self) -> std::io::Result<std::net::SocketAddr> {
+        self.listener.local_addr()
+    }
+
+    /// One stdout line the parent reads after spawn: `{"event":"listening",...}`.
+    pub fn listening_line(&self) -> String {
+        json!({
+            "event": "listening",
+            "host": "127.0.0.1",
+            "port": self.port(),
+        })
+        .to_string()
+    }
+
+    /// Print [`Self::listening_line`] on stdout (the parent's port handshake).
+    pub fn report_port(&self) {
+        println!("{}", self.listening_line());
+        let _ = std::io::stdout().flush();
+    }
+
+    /// Accept one UI connection.
+    pub fn accept(&self) -> std::io::Result<FacadeConn> {
+        let (stream, peer) = self.listener.accept()?;
+        log::info!("Facade connection from {peer}");
+        FacadeConn::new(stream)
+    }
+}
+
+/// One accepted Facade connection: requests in, responses and events out.
+pub struct FacadeConn {
+    reader: std::io::BufReader<TcpStream>,
+    writer: TcpStream,
+    facade: Facade,
+}
+
+impl FacadeConn {
+    fn new(stream: TcpStream) -> std::io::Result<Self> {
+        let _ = stream.set_nodelay(true);
+        let reader = std::io::BufReader::new(stream.try_clone()?);
+        Ok(Self {
+            reader,
+            writer: stream,
+            facade: Facade::new(),
+        })
+    }
+
+    /// Session id after handshake on this connection, if any.
+    pub fn session_id(&self) -> Option<&str> {
+        self.facade.session_id()
+    }
+
+    /// Answer one request line. `false` when the peer disconnected (EOF).
+    /// Never panics; I/O errors are returned to the caller for logging.
+    pub fn serve_step(&mut self) -> std::io::Result<bool> {
+        match read_line(&mut self.reader)? {
+            LineOutcome::Eof => Ok(false),
+            LineOutcome::Empty => Ok(true),
+            LineOutcome::TooLong => {
+                let reply = error_response(
+                    Value::Null,
+                    "request_too_large",
+                    &format!("request exceeds {MAX_LINE_BYTES} bytes"),
+                );
+                writeln!(self.writer, "{}", serde_json::to_string(&reply)?)?;
+                self.writer.flush()?;
+                Ok(true)
+            }
+            LineOutcome::Line(text) => {
+                if let Some(line) = self.facade.handle_line(&text) {
+                    writeln!(self.writer, "{line}")?;
+                    self.writer.flush()?;
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    /// Serve until disconnect. Detects hang-ups, logs them, returns `Ok` — no panic.
+    pub fn serve(&mut self) -> std::io::Result<()> {
+        loop {
+            match self.serve_step() {
+                Ok(true) => {}
+                Ok(false) => {
+                    log::info!("Facade client disconnected");
+                    return Ok(());
+                }
+                Err(err) => {
+                    if is_disconnect(&err) {
+                        log::info!("Facade client disconnected: {err}");
+                        return Ok(());
+                    }
+                    log::warn!("Facade connection error: {err}");
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    /// Push one typed event line on this connection (same JSON-lines channel).
+    pub fn push_event(&mut self, event: &Event) -> std::io::Result<()> {
+        let line = serde_json::to_string(event)?;
+        writeln!(self.writer, "{line}")?;
+        self.writer.flush()
     }
 }
 
@@ -351,5 +517,141 @@ mod tests {
         assert_eq!(second["ok"], true);
         assert_eq!(second["result"]["protocol"], PROTOCOL);
         assert!(facade.session_id().is_some());
+    }
+
+    // --- T11: localhost TCP server ---
+
+    /// Connect a client to `port` with short read timeouts for tests.
+    fn test_client(port: u16) -> (TcpStream, std::io::BufReader<TcpStream>) {
+        let stream = TcpStream::connect(("127.0.0.1", port)).expect("connect to FacadeTcp");
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
+        let reader = std::io::BufReader::new(stream.try_clone().unwrap());
+        (stream, reader)
+    }
+
+    fn read_json_line(reader: &mut std::io::BufReader<TcpStream>) -> Value {
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("read a line");
+        parse(&line)
+    }
+
+    #[test]
+    fn tcp_server_binds_localhost_only_and_reports_port() {
+        let server = FacadeTcp::bind_localhost().expect("bind 127.0.0.1");
+        let addr = server.local_addr().expect("local_addr");
+        assert!(addr.ip().is_loopback(), "must not bind a public interface: {addr}");
+        assert_eq!(addr.ip().to_string(), "127.0.0.1");
+        assert_ne!(server.port(), 0, "ephemeral port assigned");
+
+        let reported: Value = parse(&server.listening_line());
+        assert_eq!(reported["event"], "listening");
+        assert_eq!(reported["host"], "127.0.0.1");
+        assert_eq!(reported["port"], server.port());
+
+        // The reported port is the one the parent connects to.
+        let (client, reader) = test_client(server.port());
+        let conn = server.accept().expect("accept");
+        drop(conn);
+        drop(client);
+        drop(reader);
+    }
+
+    #[test]
+    fn tcp_connection_serves_sequential_requests_and_pushed_events() {
+        let server = FacadeTcp::bind_localhost().unwrap();
+        let port = server.port();
+
+        let client = std::thread::spawn(move || {
+            let (mut writer, mut reader) = test_client(port);
+            writeln!(
+                writer,
+                "{}",
+                r#"{"id":1,"verb":"handshake","params":{"protocol":1,"client":"nexq-ui","client_version":"0.1.0"}}"#
+            )
+            .unwrap();
+            let hs = read_json_line(&mut reader);
+            assert_eq!(hs["id"], 1);
+            assert_eq!(hs["ok"], true);
+            assert!(!hs["result"]["session_id"].as_str().unwrap().is_empty());
+
+            // Server pushes an event on the same connection between requests.
+            let evt = read_json_line(&mut reader);
+            assert_eq!(evt["event"], "probe");
+            assert_eq!(evt["payload"]["n"], 7);
+
+            writeln!(writer, "{}", r#"{"id":2,"verb":"ping"}"#).unwrap();
+            let pong = read_json_line(&mut reader);
+            assert_eq!(pong["id"], 2);
+            assert_eq!(pong["ok"], true);
+            assert_eq!(pong["result"]["pong"], true);
+
+            writeln!(writer, "{}", r#"{"id":3,"verb":"ping"}"#).unwrap();
+            let again = read_json_line(&mut reader);
+            assert_eq!(again["id"], 3);
+            assert_eq!(again["ok"], true);
+        });
+
+        let mut conn = server.accept().expect("accept");
+        assert!(conn.serve_step().expect("handshake step"), "answered handshake");
+        assert!(conn.session_id().is_some(), "session id after handshake");
+        conn.push_event(&Event {
+            event: "probe".into(),
+            payload: json!({ "n": 7 }),
+        })
+        .expect("push event");
+        assert!(conn.serve_step().expect("ping 1"), "answered ping 1");
+        assert!(conn.serve_step().expect("ping 2"), "answered ping 2");
+        // Client drops; next read is EOF.
+        assert!(!conn.serve_step().expect("eof is not an error"), "disconnect is EOF");
+        // serve() must log and return Ok, not panic.
+        conn.serve().expect("serve after disconnect does not panic");
+
+        client.join().expect("client thread");
+    }
+
+    #[test]
+    fn tcp_disconnect_is_detected_without_panicking() {
+        let server = FacadeTcp::bind_localhost().unwrap();
+        let port = server.port();
+
+        let client = std::thread::spawn(move || {
+            let (mut writer, mut reader) = test_client(port);
+            writeln!(writer, "{}", r#"{"id":1,"verb":"ping"}"#).unwrap();
+            let pong = read_json_line(&mut reader);
+            assert_eq!(pong["ok"], true);
+            // Hang up mid-conversation.
+            drop(writer);
+            drop(reader);
+        });
+
+        let mut conn = server.accept().expect("accept");
+        assert!(conn.serve_step().expect("first request"));
+        // Peer is gone: serve_step reports EOF, serve logs and returns Ok.
+        assert!(!conn.serve_step().expect("eof"));
+        conn.serve().expect("no panic on disconnect");
+        client.join().expect("client thread");
+    }
+
+    #[test]
+    fn tcp_write_after_client_drop_does_not_panic() {
+        let server = FacadeTcp::bind_localhost().unwrap();
+        let port = server.port();
+
+        let client = std::thread::spawn(move || {
+            let (writer, reader) = test_client(port);
+            drop(writer);
+            drop(reader);
+        });
+
+        let mut conn = server.accept().expect("accept");
+        // Client already gone: push may fail, must not panic.
+        let _ = conn.push_event(&Event {
+            event: "late".into(),
+            payload: Value::Null,
+        });
+        conn.serve().expect("serve returns after failed push");
+        client.join().expect("client thread");
     }
 }
