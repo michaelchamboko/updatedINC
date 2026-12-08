@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import queue
 import threading
+import time
 from typing import Any
 
 import pytest
@@ -204,7 +205,7 @@ def test_start_meeting_pushes_capture_readiness_events(fake_sidecar: FakeSidecar
         for _ in range(50):
             if len(events) >= 5:
                 break
-            threading.Event().wait(0.05)
+            time.sleep(0.05)
         capture = [e for e in events if e.event == "audio_capture_status"]
         them_source = [e for e in events if e.event == "them_source_status"]
         assert len(capture) == 4, f"starting+ready for each side, got {len(capture)}"
@@ -225,7 +226,7 @@ def test_stop_meeting_pushes_capture_stopped_events(fake_sidecar: FakeSidecar) -
         for _ in range(50):
             if len(events) >= 2:
                 break
-            threading.Event().wait(0.05)
+            time.sleep(0.05)
         capture = [e for e in events if e.event == "audio_capture_status"]
         assert len(capture) == 2, f"stopped for each side, got {len(capture)}"
         for e in capture:
@@ -250,7 +251,7 @@ def test_them_source_failure_surfaces_as_typed_event(fake_sidecar: FakeSidecar) 
         for _ in range(50):
             if events:
                 break
-            threading.Event().wait(0.05)
+            time.sleep(0.05)
         assert events, "failure must arrive as an event, not a silent log"
         e = events[0]
         assert e.event == "them_source_status"
@@ -266,7 +267,7 @@ def test_typed_models_parse_event_payloads(fake_sidecar: FakeSidecar) -> None:
         for _ in range(50):
             if len(events) >= 5:
                 break
-            threading.Event().wait(0.05)
+            time.sleep(0.05)
 
     typed = [AudioCaptureStatus.from_value(e.payload) for e in events if e.event == "audio_capture_status"]
     ready_you = next(s for s in typed if s.side == "you" and s.state == "ready")

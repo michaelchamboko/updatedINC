@@ -158,18 +158,16 @@ impl CaptureMachine {
 
         let you_msg = if you.ok { "" } else { you.message.as_str() };
         let them_msg = if them.ok { "" } else { them.message.as_str() };
-        let (you_device, them_device) = (self.you_device.clone(), self.them_device.clone());
-        self.emit(events, CaptureSide::You, self.you, &you_device, you_msg);
-        self.emit(events, CaptureSide::Them, self.them, &them_device, them_msg);
+        self.emit(events, CaptureSide::You, self.you, &self.you_device, you_msg);
+        self.emit(events, CaptureSide::Them, self.them, &self.them_device, them_msg);
     }
 
     /// Report capture stopped.
     pub fn stop(&mut self, events: &dyn EventEmit) {
         self.you = CaptureState::Stopped;
         self.them = CaptureState::Stopped;
-        let (you_device, them_device) = (self.you_device.clone(), self.them_device.clone());
-        self.emit(events, CaptureSide::You, CaptureState::Stopped, &you_device, "");
-        self.emit(events, CaptureSide::Them, CaptureState::Stopped, &them_device, "");
+        self.emit(events, CaptureSide::You, CaptureState::Stopped, &self.you_device, "");
+        self.emit(events, CaptureSide::Them, CaptureState::Stopped, &self.them_device, "");
     }
 
     /// Report a Them-source status change (mode, app state, or failure).
