@@ -422,9 +422,6 @@ pub fn on_exit_requested(app: &AppHandle, api: &ExitRequestApi) {
             log::info!("Quit deferred until the last recording finishes saving");
             QUIT_WAITED_FOR_RECORDING.store(true, Ordering::SeqCst);
             api.prevent_exit();
-            for (_, window) in app.webview_windows() {
-                let _ = window.hide();
-            }
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 let state = app.state::<AppState>();

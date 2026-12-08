@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex};
 use crate::audio::AudioCaptureManager;
 use crate::commands::updater_commands::PendingUpdate;
 use crate::context::ContextManager;
-use crate::tray::TrayManager;
 use crate::credentials::CredentialManager;
 use crate::db::DatabaseManager;
 use crate::intelligence::IntelligenceEngine;
@@ -128,8 +127,6 @@ pub struct AppState {
     pub mai_capture_drain: tokio::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     /// In-memory cache for OpenRouter model catalog (TTL: 4 hours).
     pub openrouter_cache: Arc<Mutex<Option<OpenRouterModelCache>>>,
-    /// Tray icon manager — initialized after the tray handle is available.
-    pub tray_manager: Arc<Mutex<Option<TrayManager>>>,
     /// Active Gemini context cache for the current meeting session.
     /// Set when the user creates a cache; cleared on delete or meeting end.
     /// The cache and the scope fingerprint it was built from, in one value: a
@@ -253,7 +250,6 @@ impl AppState {
             side_swap: Mutex::new(None),
             mai_capture_drain: tokio::sync::Mutex::new(None),
             openrouter_cache: Arc::new(Mutex::new(None)),
-            tray_manager: Arc::new(Mutex::new(None)),
             gemini_cache: Arc::new(Mutex::new(None)),
             db_problem: None,
             store_findings: Mutex::new(Vec::new()),

@@ -16,7 +16,7 @@ use image::codecs::png::PngEncoder;
 use image::imageops::FilterType;
 use image::{ExtendedColorType, ImageEncoder, RgbImage};
 use std::sync::atomic::Ordering;
-use tauri::{command, State, Window};
+use tauri::{command, State};
 
 use crate::state::AppState;
 use crate::user_error::UserError;
@@ -178,11 +178,10 @@ pub fn check_allowed(label: &str, meeting_active: bool) -> Result<(), UserError>
 /// meeting. Errors are messages to show.
 #[command]
 pub async fn capture_screen_under_cursor(
-    window: Window,
     state: State<'_, AppState>,
 ) -> Result<tauri::ipc::Response, UserError> {
-    if let Err(refusal) = check_allowed(window.label(), state.meeting_active.load(Ordering::SeqCst)) {
-        log::warn!("screen capture refused for window '{}': {refusal}", window.label());
+    if let Err(refusal) = check_allowed("sidecar", state.meeting_active.load(Ordering::SeqCst)) {
+        log::warn!("screen capture refused: {refusal}");
         return Err(refusal);
     }
     let started = Instant::now();

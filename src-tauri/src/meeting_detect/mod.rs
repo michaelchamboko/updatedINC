@@ -28,7 +28,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::{command, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{command, AppHandle, Emitter, Manager};
 
 use crate::state::AppState;
 use autoend::{AutoEnd, AutoEndEvent, END_COUNTDOWN};
@@ -52,10 +52,6 @@ fn prompt_info(mut meeting: DetectedMeeting) -> MeetingPromptInfo {
 }
 use rules::{Tracker, TrackerEvent};
 
-pub const PROMPT_WINDOW: &str = "meeting-prompt";
-const PROMPT_WIDTH: f64 = 480.0;
-const PROMPT_HEIGHT: f64 = 104.0;
-const PROMPT_TOP_MARGIN: f64 = 14.0;
 
 /// What the window is showing, so a call that ends or a meeting that starts
 /// never closes a card that is in use.
@@ -198,7 +194,7 @@ fn handle(app: &AppHandle, event: TrackerEvent) {
                 AppPolicy::Off => with_detector(|d| d.tracker.prompt_closed()),
                 AppPolicy::Ask => {
                     with_detector(|d| d.island = Island::Offer);
-                    if let Err(e) = show_prompt(app) {
+                    if let Err(e) = emit_meeting_prompt(app) {
                         log::warn!("Couldn't show the meeting prompt: {e}");
                     }
                     let _ = app.emit("meeting_detected", prompt_info(meeting));
@@ -228,7 +224,7 @@ fn handle_auto_end(app: &AppHandle, event: AutoEndEvent) {
                 d.island = Island::Ending(Linked { meeting_id, call }, now + END_COUNTDOWN);
                 d.island.pill(now)
             });
-            if let Err(e) = show_prompt(app) {
+            if let Err(e) = emit_meeting_prompt(app) {
                 log::warn!("Couldn't show the call-ended notice: {e}");
             }
             let _ = app.emit("meeting_island", pill);
@@ -255,72 +251,18 @@ fn handle_auto_end(app: &AppHandle, event: AutoEndEvent) {
 
 /// End the meeting like the tray's Stop: every window runs `endMeetingFlow` and
 /// saves what it holds (the summary, title and export follow in the launcher,
-/// which keeps running while hidden).
+/// or right after when nothing is open). The UI owns chrome; this only emits.
 fn stop_meeting(app: &AppHandle) {
     let _ = app.emit("tray_stop_meeting", ());
 }
 
-fn prompt_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    if let Some(w) = app.get_webview_window(PROMPT_WINDOW) {
-        return Ok(w);
-    }
-    WebviewWindowBuilder::new(app, PROMPT_WINDOW, WebviewUrl::App("index.html?view=meeting-prompt".into()))
-        .title(crate::tray::catalog::text(crate::tray::catalog::Msg::WindowMeetingDetected))
-        .inner_size(PROMPT_WIDTH, PROMPT_HEIGHT)
-        .resizable(false)
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .focused(false)
-        .visible(false)
-        .build()
-}
-
-/// Show the window (card or pill) at the top center of the primary screen,
-/// without taking focus from the call.
-///
-/// Hide from screen share follows the setting without a line here: every new
-/// window gets it from `stealth_commands::apply_to_new_window` (on page load)
-/// and its show hook, which set the affinity while the window is visible. The
-/// window is destroyed, never hidden, when it is done, so no hidden WebView2
-/// window ever has its affinity changed.
-fn show_prompt(app: &AppHandle) -> tauri::Result<()> {
-    let window = prompt_window(app)?;
-    if let Some(monitor) = window.primary_monitor()?.or(window.current_monitor()?) {
-        let scale = monitor.scale_factor();
-        let size = monitor.size().to_logical::<f64>(scale);
-        let origin = monitor.position().to_logical::<f64>(scale);
-        let x = origin.x + (size.width - PROMPT_WIDTH) / 2.0;
-        let y = origin.y + PROMPT_TOP_MARGIN;
-        window.set_position(tauri::LogicalPosition::new(x, y))?;
-    }
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
-        let hwnd = window.hwnd()?;
-        unsafe {
-            let _ = ShowWindow(HWND(hwnd.0 as *mut _), SW_SHOWNOACTIVATE);
-        }
-        // Keep it above the (often full-screen) call window.
-        window.set_always_on_top(true)?;
-    }
-    #[cfg(not(target_os = "windows"))]
-    window.show()?;
+/// Tell the UI a meeting was detected. Python owns the prompt window.
+fn emit_meeting_prompt(app: &AppHandle) -> tauri::Result<()> {
+    let _ = app.emit("meeting_prompt_show", ());
     Ok(())
 }
 
-/// Close the prompt window entirely: a webview costs memory, and a call
-/// prompts rarely (it is recreated, in well under a second, for the next).
-fn hide_prompt(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window(PROMPT_WINDOW) {
-        let _ = w.destroy();
-    }
-}
-
-/// Close the window when it shows the offer card (a pill is not the offer to close).
+/// Hide the offer (the prompt asking to start), if that is what is up.
 fn hide_offer(app: &AppHandle) {
     let closes = with_detector(|d| {
         let offer = d.island == Island::Offer;
@@ -330,18 +272,18 @@ fn hide_offer(app: &AppHandle) {
         offer
     });
     if closes {
-        hide_prompt(app);
+        let _ = app.emit("meeting_prompt_hide", ());
     }
 }
 
 /// Close whatever the window shows.
 fn close_island(app: &AppHandle) {
     with_detector(|d| d.island = Island::Closed);
-    hide_prompt(app);
+    let _ = app.emit("meeting_prompt_hide", ());
     let _ = app.emit("meeting_island_closed", ());
 }
 
-/// Apply the user's settings (pushed by the frontend on load and on change).
+/// Apply the user's settings (pushed by the UI on load and on change).
 #[command]
 pub fn set_meeting_detection_config(app: AppHandle, config: MeetingDetectionConfig) {
     let turned_off = !config.enabled;
@@ -397,7 +339,7 @@ pub async fn detected_meeting_started(app: AppHandle, meeting_id: String, detect
         d.island = Island::Started(Linked { meeting_id, call: detected });
         d.island.pill(Instant::now())
     });
-    if let Err(e) = show_prompt(&app) {
+    if let Err(e) = emit_meeting_prompt(&app) {
         log::warn!("Couldn't show the meeting-started pill: {e}");
     }
     let _ = app.emit("meeting_island", pill);
@@ -431,7 +373,7 @@ pub fn dismiss_meeting_prompt(app: AppHandle) {
         ending
     });
     if !ending {
-        hide_prompt(&app);
+        let _ = app.emit("meeting_prompt_hide", ());
     }
 }
 
@@ -530,7 +472,7 @@ mod tests {
     fn no_plain_command_builds_a_window() {
         let mut files = Vec::new();
         rust_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
-        let builds = ["show_prompt(", "prompt_window(", "WebviewWindowBuilder", "WindowBuilder::", "WebviewBuilder::"];
+        let builds = ["prompt_window(", "WebviewWindowBuilder", "WindowBuilder::", "WebviewBuilder::"];
         let mut offenders = Vec::new();
         for file in files {
             let source = std::fs::read_to_string(&file).unwrap();

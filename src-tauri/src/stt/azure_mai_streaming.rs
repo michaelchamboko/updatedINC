@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tauri::{
     ipc::{Channel, Response},
-    AppHandle, Manager, State, WebviewWindow,
+    AppHandle, Manager, State,
 };
 use tokio::{
     sync::{mpsc, Mutex as AsyncMutex},
@@ -216,21 +216,11 @@ impl Drop for Session {
     }
 }
 
-fn require_launcher(window: &WebviewWindow) -> Result<(), crate::user_error::UserError> {
-    if window.label() == "launcher" {
-        Ok(())
-    } else {
-        Err(crate::user_error::UserError::new("stt.maiLauncherOnly"))
-    }
-}
-
 #[tauri::command]
 pub fn azure_mai_register(
-    window: WebviewWindow,
     bridge: State<'_, MaiBridge>,
     channel: Channel<Start>,
 ) -> Result<(), crate::user_error::UserError> {
-    require_launcher(&window)?;
     let mut host = bridge.host.lock().unwrap();
     *host = Some(channel);
     bridge.host_generation.fetch_add(1, Ordering::Relaxed);
@@ -239,11 +229,9 @@ pub fn azure_mai_register(
 
 #[tauri::command]
 pub async fn azure_mai_read(
-    window: WebviewWindow,
     bridge: State<'_, MaiBridge>,
     id: Uuid,
 ) -> Result<Response, crate::user_error::UserError> {
-    require_launcher(&window)?;
     let link = bridge.link(id)?;
     *link.last_read.lock().unwrap() = Some(Instant::now());
     // One read in flight per SDK session. An empty body means EOF, not silence;
@@ -266,12 +254,10 @@ pub async fn azure_mai_read(
 
 #[tauri::command]
 pub async fn azure_mai_event(
-    window: WebviewWindow,
     bridge: State<'_, MaiBridge>,
     id: Uuid,
     event: SdkEvent,
 ) -> Result<(), crate::user_error::UserError> {
-    require_launcher(&window)?;
     bridge
         .link(id)?
         .events
@@ -282,11 +268,9 @@ pub async fn azure_mai_event(
 
 #[tauri::command]
 pub async fn azure_mai_token(
-    window: WebviewWindow,
     bridge: State<'_, MaiBridge>,
     id: Uuid,
 ) -> Result<String, crate::user_error::UserError> {
-    require_launcher(&window)?;
     let config = &bridge.link(id)?.config;
     let mut key = reqwest::header::HeaderValue::from_str(&config.key).map_err(|_| Failure::Credentials.error())?;
     key.set_sensitive(true);

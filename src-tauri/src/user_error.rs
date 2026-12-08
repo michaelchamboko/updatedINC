@@ -18,7 +18,7 @@
 //! already returns keep working.
 //!
 //! Text for people that only Rust shows (the tray, the file picker titles, the title of the
-//! meeting-detected window) is in `src-tauri/locales/<lang>/tray.json` (`crate::tray::catalog`).
+//! meeting-detected window) is in `src-tauri/locales/<lang>/tray.json` (`crate::locale`).
 //! Text only for the log stays English and is not a `UserError`.
 
 use serde::{Deserialize, Serialize};

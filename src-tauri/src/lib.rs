@@ -37,7 +37,6 @@ pub mod export_file;
 pub mod idle_unload;
 pub mod login_item;
 pub mod net;
-pub mod nav_guard;
 pub mod mcp_install;
 pub mod mcp_rpc;
 pub mod meetings_mcp;
@@ -50,7 +49,7 @@ pub mod stt;
 pub mod translation;
 pub mod user_error;
 pub mod vocabulary;
-pub mod tray;
+pub mod locale;
 pub mod workspace;
 pub mod workspace_chat;
 pub mod workspace_search;
@@ -58,10 +57,7 @@ pub mod workspace_memory;
 
 use state::AppState;
 use std::sync::{Arc, Mutex};
-use tauri::{
-    tray::{MouseButton, MouseButtonState, TrayIconEvent},
-    Emitter, Manager,
-};
+use tauri::Manager;
 
 // == MODULE COMMANDS: audio ==
 use commands::audio_commands;
@@ -98,10 +94,6 @@ use commands::speakers_job_commands;
 use commands::model_commands;
 // == MODULE COMMANDS: screen capture ==
 use commands::screen_capture_commands;
-// == MODULE COMMANDS: stealth ==
-use commands::stealth_commands;
-// == MODULE COMMANDS: keep on top ==
-use commands::keep_on_top_commands;
 // == MODULE COMMANDS: gemini cache ==
 use commands::gemini_cache_commands;
 // == MODULE COMMANDS: rag ==
@@ -116,8 +108,6 @@ use commands::stats_commands;
 use commands::translation_commands;
 // == MODULE COMMANDS: translation models ==
 use commands::translation_model_commands;
-// == MODULE COMMANDS: tray ==
-use commands::tray_commands;
 // == MODULE COMMANDS: updater ==
 use commands::updater_commands;
 // == MODULE COMMANDS: claude cli ==
@@ -129,57 +119,6 @@ use commands::db_recovery_commands;
 use commands::workspace_chat_commands;
 use commands::live_commands;
 use commands::workspace_commands;
-
-/// Show the launcher window and hide the overlay window.
-pub(crate) fn show_launcher(app: &tauri::AppHandle) {
-    if let Some(launcher) = app.get_webview_window("launcher") {
-        let _ = launcher.show();
-        let _ = launcher.unminimize();
-        let _ = launcher.set_focus();
-    }
-    if let Some(overlay) = app.get_webview_window("overlay") {
-        let _ = overlay.hide();
-    }
-}
-
-/// Show the overlay window and hide the launcher window.
-fn show_overlay(app: &tauri::AppHandle) {
-    if let Some(overlay) = app.get_webview_window("overlay") {
-        let _ = overlay.show();
-        let _ = overlay.set_focus();
-    }
-    if let Some(launcher) = app.get_webview_window("launcher") {
-        let _ = launcher.hide();
-    }
-}
-
-/// Launching NexQ again while it runs: bring up the overlay during a meeting
-/// (hiding it would hide the meeting), else the launcher.
-fn show_for_second_launch(app: &tauri::AppHandle) {
-    let meeting_active = app
-        .try_state::<AppState>()
-        .map(|s| s.meeting_active.load(std::sync::atomic::Ordering::SeqCst))
-        .unwrap_or(false);
-    if !meeting_active {
-        show_launcher(app);
-        return;
-    }
-    if let Some(overlay) = app.get_webview_window("overlay") {
-        let _ = overlay.show();
-        let _ = overlay.unminimize();
-        let _ = overlay.set_focus();
-    }
-}
-
-/// Hide all windows (minimize to tray).
-fn hide_all(app: &tauri::AppHandle) {
-    if let Some(launcher) = app.get_webview_window("launcher") {
-        let _ = launcher.hide();
-    }
-    if let Some(overlay) = app.get_webview_window("overlay") {
-        let _ = overlay.hide();
-    }
-}
 
 /// Reads the text of documents that were saved before the text was kept, one
 /// by one off the main thread. The text is saved so the next start reads
@@ -280,15 +219,12 @@ pub fn run() {
         .manage(stt::azure_mai_streaming::MaiBridge::default())
         // Must be first: a second launch forwards to this process and exits,
         // preventing duplicate tray icons.
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|_app, argv, _cwd| {
             // The login item starting a second copy shows nothing.
             if login_item::is_autostart_launch(&argv) {
                 return;
             }
-            show_for_second_launch(app);
         }))
-        // Both windows stay on the app's own pages; links open in the browser.
-        .plugin(nav_guard::plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -298,12 +234,7 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_updater::Builder::default().build())
-        // Windows opened later (e.g. the dev log) follow stealth mode too.
-        .on_page_load(|webview, _payload| {
-            stealth_commands::apply_to_new_window(&webview.window());
-        })
         .setup(move |app| {
-            let setup_started = std::time::Instant::now();
             log_commands::start(app.handle());
             // The proxy setting, before any connection is made.
             network_commands::init(app.handle());
@@ -311,7 +242,7 @@ pub fn run() {
             {
                 use tauri_plugin_store::StoreExt;
                 let saved = app.handle().store("config.json").ok().and_then(|store| store.get("uiLanguage"));
-                tray::catalog::seed_language(saved.as_ref());
+                locale::seed_language(saved.as_ref());
             }
             // Private mcp-config files a crashed run left behind hold secrets.
             let stale = sources::private_files::cleanup_leftovers(&sources::private_files::private_dir());
@@ -613,200 +544,7 @@ pub fn run() {
                 }
             });
 
-            // -- Initialize TrayManager (non-fatal — app works without enhanced tray) --
-            match tray::IconSet::new(include_bytes!("../icons/icon.png")) {
-                Ok(icon_set) => {
-                    let manager = tray::TrayManager::new(icon_set);
-                    let state = app.state::<AppState>();
-                    *state.tray_manager.lock().unwrap() = Some(manager);
-
-                    // Build initial idle menu (best-effort)
-                    if let Ok(menu) = tray::menu::build_idle_menu(app.handle()) {
-                        if let Some(tray_icon) = app.tray_by_id("main") {
-                            let _ = tray_icon.set_menu(Some(menu));
-                        }
-                    }
-                    log::info!("TrayManager initialized successfully");
-                }
-                Err(e) => {
-                    log::error!("Failed to initialize TrayManager: {}. Tray will use defaults.", e);
-                }
-            }
-
-            // -- Handle tray menu item clicks --
-            let app_handle = app.handle().clone();
-            app.on_menu_event(move |_app, event| {
-                let id = event.id().as_ref();
-                // A deferred quit is waiting on a recording; don't start new work.
-                if updater_commands::quit_pending() && id != "quit" {
-                    log::info!("Ignoring tray action '{}' while quit is pending", id);
-                    return;
-                }
-                match id {
-                    "start_meeting" => {
-                        let _ = _app.emit("tray_start_meeting", ());
-                        show_overlay(&app_handle);
-                    }
-                    "stop_meeting" => {
-                        let _ = _app.emit("tray_stop_meeting", ());
-                    }
-                    "toggle_mic" => {
-                        let _ = _app.emit("tray_toggle_mic", ());
-                    }
-                    "toggle_system" => {
-                        let _ = _app.emit("tray_toggle_system", ());
-                    }
-                    "toggle_stealth" => {
-                        let _ = _app.emit("tray_toggle_stealth", ());
-                    }
-                    "toggle_screen_share_stealth" => {
-                        let app = app_handle.clone();
-                        tauri::async_runtime::spawn(async move {
-                            let enabled = !stealth_commands::stealth_enabled();
-                            match stealth_commands::set_stealth_mode(app.clone(), enabled).await {
-                                Ok(()) => {
-                                    let _ = app.emit("stealth_mode_changed", enabled);
-                                }
-                                Err(e) => log::warn!("Tray stealth toggle failed: {e}"),
-                            }
-                        });
-                    }
-                    "open_dashboard" => {
-                        show_launcher(&app_handle);
-                    }
-                    "show_overlay" => {
-                        // The overlay window switches to the meeting view, then
-                        // shows itself (showing it first flashed an empty window).
-                        let _ = _app.emit("tray_show_overlay", ());
-                    }
-                    "copy_ai_answer" => {
-                        let _ = _app.emit("tray_copy", "ai_answer");
-                    }
-                    "copy_action_items" => {
-                        let _ = _app.emit("tray_copy", "action_items");
-                    }
-                    "copy_summary" => {
-                        let _ = _app.emit("tray_copy", "summary");
-                    }
-                    "copy_transcript" => {
-                        let _ = _app.emit("tray_copy", "transcript");
-                    }
-                    "bring_windows" => {
-                        // The launcher window moves both windows to the screen the mouse is on.
-                        let _ = _app.emit("tray_bring_windows", ());
-                        show_for_second_launch(&app_handle);
-                    }
-                    "settings" => {
-                        let _ = _app.emit("tray_open_settings", ());
-                        show_launcher(&app_handle);
-                    }
-                    "quit" => {
-                        _app.exit(0);
-                    }
-                    _ => {
-                        // Check for recent meeting clicks (id format: "recent_{id}")
-                        if let Some(meeting_id) = id.strip_prefix("recent_") {
-                            let _ = _app.emit("tray_open_meeting", meeting_id.to_string());
-                            show_launcher(&app_handle);
-                        }
-                    }
-                }
-            });
-
-            // -- Handle tray icon click events --
-            //   Left click (Windows) or double-click: bring NexQ back (the
-            //   meeting overlay during a meeting, else the dashboard)
-            //   Middle click: mute toggle
-            //   Right-click: context menu (handled by Tauri's menu system)
-            // Windows fires Click on every mouse-up, both ups of a double-click
-            // included, so the left click only ever shows (see handle_left_click).
-            let tray_app = app.handle().clone();
-            if let Some(tray_icon) = app.tray_by_id("main") {
-                // Windows: the menu is for right-click. The `menuOnLeftClick`
-                // config key stopped working in Tauri 2.2, so a left click opened
-                // the menu and swallowed the double-click. macOS keeps the menu
-                // on click, as menu-bar icons do there.
-                #[cfg(windows)]
-                let _ = tray_icon.set_show_menu_on_left_click(false);
-                tray_icon.on_tray_icon_event(move |_tray, event| match event {
-                    TrayIconEvent::DoubleClick { button: MouseButton::Left, .. } => {
-                        tray::click::handle_left_click(&tray_app);
-                    }
-                    #[cfg(windows)]
-                    TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } => {
-                        tray::click::handle_left_click(&tray_app);
-                    }
-                    // Press and release both arrive as Click: act once, on release
-                    // (acting on both muted and unmuted in one click).
-                    TrayIconEvent::Click {
-                        button: MouseButton::Middle,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } => {
-                        tray::click::handle_middle_click(&tray_app);
-                    }
-                    _ => {}
-                });
-            }
-
-            // -- Start on Login: the login item follows the saved setting (and this exe's path) --
-            login_item::sync_at_startup(app.handle());
-
-            // -- Meeting detection (idle until the frontend pushes its settings) --
-            meeting_detect::start(app.handle());
-
-            // -- Calendar links (idle while none is added) --
-            calendar::start(app.handle());
-
-            // -- Stealth mode saved on: hide windows from capture before the webviews load --
-            stealth_commands::restore_on_startup(app.handle());
-
-            // -- Intercept launcher window close: hide instead of quit --
-            if let Some(launcher) = app.get_webview_window("launcher") {
-                let close_app = app.handle().clone();
-                launcher.on_window_event(move |event| {
-                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        hide_all(&close_app);
-                    }
-                });
-            }
-
-            // -- The launcher starts hidden and the frontend shows it once its saved place is back (no jump from
-            //    the default size). If that never happens (a slow or failed load), show it after a few seconds. --
-            {
-                let safety_app = app.handle().clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(4000));
-                    let overlay_up = safety_app
-                        .get_webview_window("overlay")
-                        .and_then(|o| o.is_visible().ok())
-                        .unwrap_or(false);
-                    if let Some(launcher) = safety_app.get_webview_window("launcher") {
-                        if !overlay_up && !login_item::is_launched_hidden() && !launcher.is_visible().unwrap_or(true) {
-                            let _ = launcher.show();
-                        }
-                    }
-                });
-            }
-
-            // -- Live blur-behind on the overlay (real desktop passthrough), only while shown --
-            #[cfg(target_os = "windows")]
-            if let Some(overlay) = app.get_webview_window("overlay") {
-                stealth_commands::blur_behind_while_visible(&overlay.as_ref().window());
-            }
-
-            // -- macOS: the overlay floats over full-screen apps (their own Space) too --
-            #[cfg(target_os = "macos")]
-            if let Some(overlay) = app.get_webview_window("overlay") {
-                stealth_commands::float_over_full_screen(&overlay.as_ref().window());
-            }
-
-            log::info!("NexQ initialized successfully (setup took {} ms)", setup_started.elapsed().as_millis());
+            // Chrome (tray, windows) lives in the Python UI.
             Ok(())
         })
         .invoke_handler(startup_gate(tauri::generate_handler![
@@ -990,10 +728,7 @@ pub fn run() {
             // == COMMANDS: screen capture ==
             screen_capture_commands::capture_screen_under_cursor,
             // == COMMANDS: stealth ==
-            stealth_commands::set_stealth_mode,
-            stealth_commands::get_stealth_support,
             // == COMMANDS: keep on top ==
-            keep_on_top_commands::set_keep_on_top,
             log_commands::get_log_info,
             log_commands::set_verbose_logging,
             log_commands::open_log_folder,
@@ -1009,11 +744,6 @@ pub fn run() {
             meeting_detect::keep_meeting_going,
             meeting_detect::end_detected_meeting_now,
             // == COMMANDS: tray ==
-            tray_commands::set_tray_state,
-            tray_commands::set_tray_tooltip,
-            tray_commands::set_meeting_start_time,
-            tray_commands::rebuild_tray_menu,
-            tray_commands::set_ui_language,
             // == COMMANDS: gemini cache ==
             gemini_cache_commands::create_gemini_context_cache,
             gemini_cache_commands::delete_gemini_context_cache,

@@ -1203,7 +1203,7 @@ pub async fn pick_export_folder(app: AppHandle) -> Result<Option<String>, UserEr
     let protected = export_protected(&app);
     let dialog_app = app.clone();
     // The picker is the operating system's own window: its title follows the app's language.
-    let title = crate::tray::catalog::text(crate::tray::catalog::Msg::DialogExportFolder);
+    let title = crate::locale::text(crate::locale::Msg::DialogExportFolder);
     let picked = tokio::task::spawn_blocking(move || {
         dialog_app.dialog().file().set_title(title).blocking_pick_folder()
     })
