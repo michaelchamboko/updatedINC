@@ -48,6 +48,7 @@ class TrayIcon(QObject):
 
         self._tray = QSystemTrayIcon(icon_for_meeting(False), self)
         self._tray.setToolTip(self.tr("NexQ Native"))
+        # Python-owned: QMenu cannot take QSystemTrayIcon as a Qt parent.
         self._menu = QMenu()
         self._build_menu()
         self._tray.setContextMenu(self._menu)

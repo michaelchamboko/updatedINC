@@ -229,3 +229,22 @@ def test_tray_meeting_state_follows_facade_meeting_status(
             tray.hide()
     finally:
         link.close()
+
+
+def test_quit_handler_is_safe_to_run_twice(qapp, fake_sidecar: FakeSidecar) -> None:  # noqa: ANN001
+    """Menu quit and the app finally block can both call teardown."""
+    link = SidecarLink(fake_sidecar.port)
+    link.start()
+    try:
+        _wait_status(link, STATUS_CONNECTED)
+        overlay = OverlayShell()
+        tray = TrayIcon()
+        quit_handler = make_quit_handler(app=qapp, overlay=overlay, tray=tray, link=link)
+        quit_handler()
+        quit_handler()
+        qapp.processEvents()
+        assert link.client is None
+    finally:
+        link.close()
+        overlay.close()
+        tray.hide()

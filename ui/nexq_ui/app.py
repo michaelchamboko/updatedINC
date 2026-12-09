@@ -1,4 +1,4 @@
-"""Application entry: builds the Qt app and shows the floating overlay shell."""
+"""Application entry: Qt app with floating overlay, system tray, and Sidecar link."""
 
 from __future__ import annotations
 
