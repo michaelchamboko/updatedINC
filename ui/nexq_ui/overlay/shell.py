@@ -8,7 +8,8 @@ from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
-from nexq_ui.facade import Event, TranscriptSegment
+from nexq_ui.facade import AnswerEnd, AnswerToken, Event, TranscriptSegment
+from nexq_ui.overlay.answer import AnswerView
 from nexq_ui.overlay.link import (
     STATUS_CONNECTED,
     STATUS_CONNECTING,
@@ -16,11 +17,9 @@ from nexq_ui.overlay.link import (
 )
 from nexq_ui.overlay.transcript import TranscriptView
 
-TRANSCRIPT_EVENTS = frozenset({"transcript_update", "transcript_final"})
-
 
 class OverlayShell(QWidget):
-    """Always-on-top HUD: live transcript under the status line.
+    """Always-on-top HUD: live transcript and streamed answers.
 
     Top-level by design: this widget never takes a parent, so closing the
     launcher cannot destroy the overlay (spec user story 23).
@@ -47,12 +46,15 @@ class OverlayShell(QWidget):
         status.setObjectName("overlayStatus")
         transcript = TranscriptView(self)
         transcript.setObjectName("overlayTranscript")
+        answer = AnswerView(self)
         layout.addWidget(title)
         layout.addWidget(status)
         layout.addWidget(transcript, 1)
+        layout.addWidget(answer, 1)
 
         self._status_label = status
         self._transcript = transcript
+        self._answer = answer
         self._drag_origin: QPoint | None = None
         self._link: SidecarLink | None = None
         self._unsubscribe_events: Callable[[], None] | None = None
@@ -62,6 +64,11 @@ class OverlayShell(QWidget):
     def transcript(self) -> TranscriptView:
         """The live You/Them transcript pane."""
         return self._transcript
+
+    @property
+    def answer(self) -> AnswerView:
+        """The streamed-answer pane for the current ask."""
+        return self._answer
 
     def set_link(self, link: SidecarLink) -> None:
         """Mirror the link's connection status and subscribe to live events.
@@ -131,13 +138,26 @@ class OverlayShell(QWidget):
 
     def _on_facade_event(self, event: Event) -> None:
         """Reader thread: parse here, widgets only via Signal."""
-        if event.event not in TRANSCRIPT_EVENTS or not isinstance(event.payload, dict):
+        if not isinstance(event.payload, dict):
             return
-        try:
-            segment = TranscriptSegment.from_payload(event.payload)
-        except (KeyError, TypeError, ValueError):
-            return
-        self._transcript.report_segment(segment)
+        if event.event in ("transcript_update", "transcript_final"):
+            try:
+                segment = TranscriptSegment.from_payload(event.payload)
+            except (KeyError, TypeError, ValueError):
+                return
+            self._transcript.report_segment(segment)
+        elif event.event == "answer_token":
+            try:
+                token = AnswerToken.from_value(event.payload)
+            except (KeyError, TypeError, ValueError):
+                return
+            self._answer.report_token(token)
+        elif event.event == "answer_end":
+            try:
+                end = AnswerEnd.from_value(event.payload)
+            except (KeyError, TypeError, ValueError):
+                return
+            self._answer.report_end(end)
 
     def _apply_status(self, status: str) -> None:
         self._status_label.setText(self._status_text(status))
