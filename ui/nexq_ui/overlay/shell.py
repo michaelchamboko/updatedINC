@@ -24,7 +24,7 @@ class OverlayShell(QWidget):
 
     def __init__(self) -> None:
         # Deliberately no parent parameter: Qt would then own us under a
-        # launcher window and tear us down with it (AC 2).
+        # launcher window and tear us down with it.
         super().__init__(None)
         self.setWindowTitle(self.tr("NexQ Native"))
         self.setWindowFlags(

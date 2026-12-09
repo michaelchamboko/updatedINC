@@ -41,7 +41,7 @@ class SidecarLink:
         self._callbacks: list[StatusCallback] = []
         self._lock = threading.Lock()
         self._stop = threading.Event()
-        self._wake = threading.Event()
+        self._lost: threading.Event | None = None
         self._thread: threading.Thread | None = None
 
     @property
@@ -77,9 +77,11 @@ class SidecarLink:
     def close(self) -> None:
         """Stop reconnecting and drop the connection."""
         self._stop.set()
-        self._wake.set()
         with self._lock:
             client, self._client = self._client, None
+            lost, self._lost = self._lost, None
+        if lost is not None:
+            lost.set()
         if client is not None:
             client.close()
         thread, self._thread = self._thread, None
@@ -91,10 +93,14 @@ class SidecarLink:
         while not self._stop.is_set():
             self._set_status(STATUS_CONNECTING)
             client = FacadeClient(self._port, host=self._host)
+            # Subscribe before connecting so a loss can never go unnoticed.
+            lost = threading.Event()
+            unsubscribe = client.on_disconnect(lost.set)
             try:
                 client.connect()
                 client.handshake()
             except (OSError, ConnectionError, TimeoutError, FacadeError):
+                unsubscribe()
                 client.close()
                 if self._stop.is_set():
                     return
@@ -104,15 +110,18 @@ class SidecarLink:
                 backoff = min(backoff * 2, self._backoff_max)
                 continue
             backoff = self._backoff_base
-            self._wake.clear()
             with self._lock:
+                if self._stop.is_set():
+                    client.close()
+                    return
                 self._client = client
-            unsubscribe = client.on_disconnect(self._wake.set)
+                self._lost = lost
             self._set_status(STATUS_CONNECTED)
-            self._wake.wait()
+            lost.wait()
             unsubscribe()
             with self._lock:
                 self._client = None
+                self._lost = None
             client.close()
             if self._stop.is_set():
                 return
