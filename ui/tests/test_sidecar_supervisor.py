@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import threading
 
 from nexq_ui.overlay.link import STATUS_CONNECTED, SidecarLink
@@ -79,6 +78,18 @@ def test_start_reports_the_listening_port_and_running_status() -> None:
         assert supervisor.start() == 4242
         assert supervisor.port == 4242
         assert supervisor.status == STATUS_RUNNING
+    finally:
+        supervisor.stop()
+
+
+def test_start_reports_the_starting_status_first() -> None:
+    proc = FakeProcess(port=4242)
+    supervisor = SidecarSupervisor(["fake-sidecar"], popen=FakeProcessFactory(proc))
+    seen: list[str] = []
+    supervisor.on_status(seen.append)
+    try:
+        supervisor.start()
+        assert seen == [STATUS_STARTING, STATUS_RUNNING]
     finally:
         supervisor.stop()
 
@@ -209,6 +220,11 @@ def test_stop_before_start_is_safe() -> None:
     assert supervisor.status == STATUS_STOPPED
 
 
+def test_default_sidecar_command_honours_the_env_var(monkeypatch) -> None:  # noqa: ANN001
+    monkeypatch.setenv("NEXQ_SIDECAR", "C:\\bin\\nexq-core.exe")
+    assert default_sidecar_command() == ["C:\\bin\\nexq-core.exe"]
+
+
 # --- acceptance: death is surfaced in the overlay and the tray ---
 
 
@@ -245,10 +261,10 @@ def test_sidecar_exit_is_surfaced_in_the_tray_tooltip(qapp) -> None:  # noqa: AN
     try:
         tray.set_sidecar_dead(True)
         qapp.processEvents()
-        assert "exited" in tray._tray.toolTip().lower()  # noqa: SLF001
+        assert "exited" in tray.toolTip().lower()
         tray.set_sidecar_dead(False)
         qapp.processEvents()
-        assert "exited" not in tray._tray.toolTip().lower()  # noqa: SLF001
+        assert "exited" not in tray.toolTip().lower()
     finally:
         tray.hide()
 

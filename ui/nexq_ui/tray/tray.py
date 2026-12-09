@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 
 class TrayIcon(QObject):
-    """QSystemTrayIcon plus the five alpha.1 menu actions.
+    """QSystemTrayIcon plus the alpha.1 menu actions and Restart Sidecar.
 
     Cross-thread state updates go through Signal, matching
     OverlayShell.report_status and TranscriptView.report_segment.
@@ -78,6 +78,10 @@ class TrayIcon(QObject):
     def icon(self) -> QIcon:
         """The current tray icon (idle or meeting)."""
         return self._tray.icon()
+
+    def toolTip(self) -> str:
+        """The current tray tooltip (test surface; reflects Sidecar death)."""
+        return self._tray.toolTip()
 
     def set_meeting_active(self, active: bool) -> None:
         """Switch the idle vs meeting icon; safe from any thread."""

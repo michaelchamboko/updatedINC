@@ -101,10 +101,10 @@ def test_set_meeting_active_from_a_reader_thread_reaches_the_icon_via_signal(
         tray.hide()
 
 
-# --- menu lists the five alpha.1 actions ---
+# --- menu lists the alpha.1 actions plus Restart Sidecar ---
 
 
-def test_menu_lists_overlay_mute_start_meeting_settings_quit(qapp) -> None:  # noqa: ANN001
+def test_menu_lists_overlay_mute_start_meeting_restart_settings_quit(qapp) -> None:  # noqa: ANN001
     tray = TrayIcon()
     try:
         names = [action.objectName() for action in _menu_actions(tray)]
@@ -132,20 +132,22 @@ def test_menu_lists_overlay_mute_start_meeting_settings_quit(qapp) -> None:  # n
 def test_menu_action_hooks_fire_for_overlay_mute_start_meeting_settings(
     qapp,
 ) -> None:  # noqa: ANN001
-    """T28/T30 seams: the listed actions call their hooks (stubs until those land)."""
+    """T28/T29/T30 seams: the listed actions call their hooks (stubs until those land)."""
     calls: list[str] = []
     tray = TrayIcon(
         on_toggle_overlay=lambda: calls.append("overlay"),
         on_toggle_mute=lambda: calls.append("mute"),
         on_start_meeting=lambda: calls.append("start"),
+        on_restart_sidecar=lambda: calls.append("restart"),
         on_open_settings=lambda: calls.append("settings"),
     )
     try:
         _action_by_name(tray, "trayOverlay").trigger()
         _action_by_name(tray, "trayMute").trigger()
         _action_by_name(tray, "trayStartMeeting").trigger()
+        _action_by_name(tray, "trayRestartSidecar").trigger()
         _action_by_name(tray, "traySettings").trigger()
-        assert calls == ["overlay", "mute", "start", "settings"]
+        assert calls == ["overlay", "mute", "start", "restart", "settings"]
     finally:
         tray.hide()
 

@@ -30,9 +30,10 @@ def wire_tray_actions(
     link: SidecarLink | None,
     supervisor: SidecarSupervisor | None = None,
 ) -> None:
-    """Wire the T28 tray hooks: overlay visibility, You mute, and meeting start.
+    """Wire the tray hooks: overlay visibility, You mute, meeting start (T28),
+    and restart Sidecar (T29).
 
-    Restart Sidecar (T29) is wired when a supervisor is present. Settings
+    Restart Sidecar is wired when a supervisor is present. Settings
     stays a T30 seam. Quit is wired separately (it needs the app).
     """
     from nexq_ui.tray import (
