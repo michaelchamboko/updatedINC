@@ -449,7 +449,6 @@ impl Facade {
         self.answer_provider = provider;
     }
 
-
     /// Answer one request line. Returns the response line (no trailing newline),
     /// or `None` for an empty line (skipped, no reply).
     pub fn handle_line(&mut self, line: &str) -> Option<String> {
@@ -2577,7 +2576,6 @@ mod tests {
             (SttState::Disconnected, SttState::Disconnected)
         );
     }
-
 
     // --- T22: Streamed answer token events ---
 
