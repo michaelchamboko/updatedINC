@@ -113,7 +113,7 @@ class AnswerView(QWidget):
             self._status = STATUS_CANCELLED
         elif end.error is not None:
             self._error = end.error
-            self._text = f"Answer failed: {end.error.message}"
+            self._text = self.tr("Answer failed: {0}").format(end.error.message)
             self._status = STATUS_ERROR
         else:
             self._text = end.text or ""
