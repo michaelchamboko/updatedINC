@@ -41,7 +41,6 @@ class TranscriptView(QWidget):
     """Scrollable-looking list of live You/Them segments (no answer pane)."""
 
     _segment_applied = Signal(object)
-    lines_changed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -68,7 +67,6 @@ class TranscriptView(QWidget):
         for segment_id in self._order:
             row = self._rows[segment_id]
             row.set_muted(self._muted[_speaker_key(row.speaker)])
-        self.lines_changed.emit()
 
     def lines(self) -> list[TranscriptLine]:
         """Current rows in append order (test/T26 surface, not a Qt dump)."""
@@ -84,7 +82,6 @@ class TranscriptView(QWidget):
             self._layout.insertWidget(self._layout.count() - 1, row)
         else:
             row.update_segment(segment, muted)
-        self.lines_changed.emit()
 
 
 class _LineRow(QWidget):
