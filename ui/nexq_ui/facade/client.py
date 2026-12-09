@@ -144,6 +144,14 @@ class FacadeClient:
         """Cancel an in-flight answer; returns {answer_id, cancelled}."""
         return self.request("cancel_answer", {"answer_id": answer_id})
 
+    def shutdown(self) -> Any:
+        """Ask the Sidecar to exit cleanly; returns {"stopping": true}.
+
+        The Sidecar replies, then the process ends with code 0 (the smoke
+        pack's release gate, T32).
+        """
+        return self.request("shutdown")
+
     def request(
         self, verb: str, params: dict[str, Any] | None = None, timeout: float | None = None
     ) -> Any:

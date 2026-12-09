@@ -447,6 +447,7 @@ pub struct Facade {
     /// Provider seam: the selected [`AnswerProvider`] — stub by default, a
     /// configured model through the same request shape (T23 routing).
     answer_provider: Arc<dyn AnswerProvider>,
+    shutdown_requested: bool,
 }
 
 impl Default for Facade {
@@ -470,12 +471,17 @@ impl Facade {
             answers: Vec::new(),
             answer_counter: 0,
             answer_provider: select_answer_provider(None),
+            shutdown_requested: false,
         }
     }
 
     /// Session id after a successful handshake, if any.
     pub fn session_id(&self) -> Option<&str> {
         self.session_id.as_deref()
+    }
+
+    pub fn shutdown_requested(&self) -> bool {
+        self.shutdown_requested
     }
 
     /// Drain the events queued during the last dispatch.
@@ -566,6 +572,15 @@ impl Facade {
                 result: Some(json!({ "pong": true })),
                 error: None,
             },
+            "shutdown" => {
+                self.shutdown_requested = true;
+                Response {
+                    id,
+                    ok: true,
+                    result: Some(json!({ "stopping": true })),
+                    error: None,
+                }
+            }
             "start_meeting" => self.start_meeting(id, &params),
             "stop_meeting" => self.stop_meeting(id, &params),
             "meeting_status" => self.meeting_status(id),
@@ -965,9 +980,15 @@ impl Facade {
     /// Read JSON lines from `input` until EOF, write one response line each.
     /// Empty lines are skipped. Pure stream loop used by unit tests and as the
     /// non-TCP twin of [`FacadeConn::serve`]; production binds via [`FacadeTcp`].
-    pub fn serve(&mut self, mut input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
+    pub fn serve(
+        &mut self,
+        mut input: impl BufRead,
+        mut output: impl Write,
+    ) -> std::io::Result<()> {
         loop {
-            if !apply_outcome(self, read_line(&mut input)?, &mut output)? {
+            if self.shutdown_requested()
+                || !apply_outcome(self, read_line(&mut input)?, &mut output)?
+            {
                 return Ok(());
             }
         }
@@ -1166,16 +1187,16 @@ impl FacadeTcp {
         FacadeConn::new(stream)
     }
 
-    /// Serve connections until the process stops. One client at a time.
+    /// Serve connections until shutdown. One client at a time.
     /// Transient accept errors are logged and retried so the listener stays up.
-    pub fn run(&self) {
+    pub fn run(&self) -> bool {
         loop {
             match self.accept() {
-                Ok(mut conn) => {
-                    if let Err(err) = conn.serve() {
-                        log::warn!("Facade connection ended: {err}");
-                    }
-                }
+                Ok(mut conn) => match conn.serve() {
+                    Ok(true) => return true,
+                    Ok(false) => {}
+                    Err(err) => log::warn!("Facade connection ended: {err}"),
+                },
                 Err(err) => {
                     log::warn!("Facade accept failed (retrying): {err}");
                     std::thread::sleep(std::time::Duration::from_millis(100));
@@ -1215,22 +1236,26 @@ impl FacadeConn {
         apply_outcome(&mut self.facade, outcome, &mut self.writer)
     }
 
-    /// Serve until disconnect. Detects hang-ups, logs them, returns `Ok` — no panic.
-    pub fn serve(&mut self) -> std::io::Result<()> {
+    /// Serve until disconnect or shutdown. The return value reports shutdown.
+    /// Detects hang-ups, logs them, returns `Ok` — no panic.
+    pub fn serve(&mut self) -> std::io::Result<bool> {
         loop {
+            if self.facade.shutdown_requested() {
+                return Ok(true);
+            }
             match self.serve_step() {
                 Ok(true) => {}
                 Ok(false) => {
                     log::info!("Facade client disconnected");
-                    return Ok(());
+                    return Ok(false);
                 }
                 Err(err) => {
                     if is_disconnect(&err) {
                         log::info!("Facade client disconnected: {err}");
-                        return Ok(());
+                        return Ok(false);
                     }
                     log::warn!("Facade connection error: {err}");
-                    return Ok(());
+                    return Ok(false);
                 }
             }
         }
@@ -1515,6 +1540,83 @@ mod tests {
         });
         conn.serve().expect("serve returns after failed push");
         client.join().expect("client thread");
+    }
+
+    // --- T32: shutdown verb (the smoke pack's clean exit) ---
+
+    #[test]
+    fn shutdown_verb_answers_ok_and_flags_the_facade() {
+        let mut facade = Facade::new();
+        assert!(!facade.shutdown_requested(), "no shutdown before the verb");
+
+        let out = facade
+            .handle_line(r#"{"id":"q1","verb":"shutdown"}"#)
+            .expect("shutdown answers");
+        let value = parse(&out);
+        assert_eq!(value["id"], "q1");
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["result"]["stopping"], true);
+        assert!(facade.shutdown_requested(), "flag set after the verb");
+    }
+
+    #[test]
+    fn serve_returns_after_a_shutdown_request() {
+        let mut facade = Facade::new();
+        let input = std::io::Cursor::new(
+            "{\"id\":\"1\",\"verb\":\"ping\"}\n{\"id\":\"2\",\"verb\":\"shutdown\"}\n{\"id\":\"3\",\"verb\":\"ping\"}\n",
+        );
+        let mut output = Vec::new();
+        facade.serve(input, &mut output).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines.len(),
+            2,
+            "ping and shutdown answered, the line after shutdown never read: {text}"
+        );
+        assert_eq!(parse(lines[0])["id"], "1");
+        assert_eq!(parse(lines[1])["id"], "2");
+        assert!(facade.shutdown_requested());
+    }
+
+    #[test]
+    fn tcp_serve_reports_shutdown_after_flushing_the_response() {
+        let server = FacadeTcp::bind_localhost().unwrap();
+        let port = server.port();
+
+        let client = std::thread::spawn(move || {
+            let (mut writer, mut reader) = test_client(port);
+            writeln!(writer, r#"{{"id":1,"verb":"shutdown"}}"#).unwrap();
+            let reply = read_json_line(&mut reader);
+            assert_eq!(reply["id"], 1);
+            assert_eq!(reply["ok"], true);
+            assert_eq!(reply["result"]["stopping"], true);
+        });
+
+        let mut conn = server.accept().expect("accept");
+        assert!(conn.serve_step().expect("answered shutdown"));
+        assert!(
+            conn.serve().expect("serve does not error"),
+            "serve reports the shutdown"
+        );
+        client.join().expect("client thread");
+    }
+
+    #[test]
+    fn tcp_run_stops_after_a_shutdown_request() {
+        let server = FacadeTcp::bind_localhost().unwrap();
+        let port = server.port();
+        let run = std::thread::spawn(move || server.run());
+
+        let (mut writer, mut reader) = test_client(port);
+        writeln!(writer, r#"{{"id":1,"verb":"shutdown"}}"#).unwrap();
+        let reply = read_json_line(&mut reader);
+        assert_eq!(reply["ok"], true);
+
+        assert!(
+            run.join().expect("run thread"),
+            "run stops the accept loop on shutdown"
+        );
     }
 
     // --- T13: golden Facade contracts (contracts/fixtures/facade_*.json) ---
