@@ -631,7 +631,7 @@ def test_ask_creates_an_answer_session(fake_sidecar: FakeSidecar) -> None:
             workspace_id="w1",
         )
         assert result == {"answer_id": "ans-1"}
-        answers = fake_sidecar._answers
+        answers = fake_sidecar.answers
         assert len(answers) == 1
         session = answers[0]
         assert session["id"] == "ans-1"
@@ -655,7 +655,7 @@ def test_ask_matches_the_response_golden(fake_sidecar: FakeSidecar) -> None:
 def test_ask_stub_answers_without_credentials(fake_sidecar: FakeSidecar) -> None:
     with FacadeClient(fake_sidecar.port) as client:
         result = client.ask("Hello?", workspace_id="w1")
-        session = fake_sidecar._answers[-1]
+        session = fake_sidecar.answers[-1]
         assert session["text"].startswith("Stub answer:")
         assert result["answer_id"] == session["id"]
 
@@ -664,7 +664,7 @@ def test_ask_accepts_workspace_scope_without_a_meeting(fake_sidecar: FakeSidecar
     with FacadeClient(fake_sidecar.port) as client:
         result = client.ask("Hello?", workspace_id="w1")
         assert result["answer_id"] == "ans-1"
-        assert fake_sidecar._answers[0]["meeting_id"] is None
+        assert fake_sidecar.answers[0]["meeting_id"] is None
 
 
 def test_ask_rejects_an_empty_question(fake_sidecar: FakeSidecar) -> None:

@@ -42,6 +42,11 @@ class FakeSidecar:
         self._answers: list[dict[str, Any]] = []
         self._answer_counter = 0
 
+    @property
+    def answers(self) -> list[dict[str, Any]]:
+        """Answer session records created by ``ask``, in creation order."""
+        return list(self._answers)
+
     def start(self) -> None:
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener.bind(("127.0.0.1", 0))
