@@ -3,6 +3,12 @@
 from __future__ import annotations
 
 import sys
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from nexq_ui.overlay.link import SidecarLink
+    from nexq_ui.overlay.shell import OverlayShell
+    from nexq_ui.tray import TrayIcon
 
 
 def _parse_port(args: list[str]) -> int | None:
@@ -14,6 +20,26 @@ def _parse_port(args: list[str]) -> int | None:
             except ValueError:
                 return None
     return None
+
+
+def wire_tray_actions(
+    tray: TrayIcon, *, overlay: OverlayShell, link: SidecarLink | None
+) -> None:
+    """Wire the T28 tray hooks: overlay visibility, You mute, and meeting start.
+
+    Settings stays a T30 seam. Quit is wired separately (it needs the app).
+    """
+    from nexq_ui.tray import (
+        make_start_meeting_handler,
+        make_toggle_mute_handler,
+        make_toggle_overlay_handler,
+    )
+
+    tray.set_toggle_overlay_handler(make_toggle_overlay_handler(overlay=overlay))
+    tray.set_toggle_mute_handler(
+        make_toggle_mute_handler(tray=tray, overlay=overlay, link=link)
+    )
+    tray.set_start_meeting_handler(make_start_meeting_handler(tray=tray, link=link))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -42,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
         link.start()
 
     tray = TrayIcon()
+    wire_tray_actions(tray, overlay=overlay, link=link)
     tray.set_quit_handler(
         make_quit_handler(app=app, overlay=overlay, tray=tray, link=link)
     )

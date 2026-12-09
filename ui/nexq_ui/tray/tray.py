@@ -1,9 +1,9 @@
 """System tray icon and menu: alpha.1 actions, idle vs meeting, clean quit.
 
 Python owns the tray (no Tauri tray returns). Menu items for overlay, mute,
-start meeting, and settings are listed here and call optional hooks so T28
-and T30 can wire the full actions; only Quit is fully implemented in T27 and
-tears down the UI and the SidecarLink cleanly.
+start meeting, and settings call optional hooks. Quit (T27) tears down the UI
+and the SidecarLink; the overlay, mute, and meeting hooks (T28) come from the
+handler factories below and are wired in app.py. Settings stays a T30 seam.
 """
 
 from __future__ import annotations
@@ -11,11 +11,12 @@ from __future__ import annotations
 from typing import Callable
 
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 from nexq_ui.facade import FacadeError
 from nexq_ui.overlay.link import STATUS_CONNECTED, SidecarLink
+from nexq_ui.overlay.shell import OverlayShell
 from nexq_ui.tray.icons import icon_for_meeting
 
 
@@ -50,6 +51,7 @@ class TrayIcon(QObject):
         self._tray.setToolTip(self.tr("NexQ Native"))
         # Python-owned: QMenu cannot take QSystemTrayIcon as a Qt parent.
         self._menu = QMenu()
+        self._mute_action: QAction | None = None
         self._build_menu()
         self._tray.setContextMenu(self._menu)
         self._meeting_applied.connect(self._apply_meeting_active)
@@ -71,9 +73,30 @@ class TrayIcon(QObject):
         """Switch the idle vs meeting icon; safe from any thread."""
         self._meeting_applied.emit(active)
 
+    def set_you_muted(self, muted: bool) -> None:
+        """Check or uncheck the Mute action; call from the Qt thread.
+
+        Mute state comes from the ``set_mute`` verb response via
+        ``FacadeClient.is_muted``; there is no mute event on the wire.
+        """
+        if self._mute_action is not None:
+            self._mute_action.setChecked(muted)
+
     def set_quit_handler(self, handler: Callable[[], None]) -> None:
         """Replace the Quit hook (used by app wiring and tests)."""
         self._on_quit = handler
+
+    def set_toggle_overlay_handler(self, handler: Callable[[], None]) -> None:
+        """Replace the toggle-overlay hook (used by app wiring and tests)."""
+        self._on_toggle_overlay = handler
+
+    def set_toggle_mute_handler(self, handler: Callable[[], None]) -> None:
+        """Replace the toggle-mute hook (used by app wiring and tests)."""
+        self._on_toggle_mute = handler
+
+    def set_start_meeting_handler(self, handler: Callable[[], None]) -> None:
+        """Replace the start-meeting hook (used by app wiring and tests)."""
+        self._on_start_meeting = handler
 
     def show(self) -> None:
         """Show the tray icon."""
@@ -94,7 +117,9 @@ class TrayIcon(QObject):
 
         mute = self._menu.addAction(self.tr("Mute"))
         mute.setObjectName("trayMute")
+        mute.setCheckable(True)
         mute.triggered.connect(self._handle_mute)
+        self._mute_action = mute
 
         start = self._menu.addAction(self.tr("Start Meeting"))
         start.setObjectName("trayStartMeeting")
@@ -153,6 +178,64 @@ def sync_meeting_state(tray: TrayIcon, link: SidecarLink, status: str) -> None:
         return
     if isinstance(result, dict):
         tray.set_meeting_active(result.get("state") == "active")
+
+
+def make_toggle_overlay_handler(*, overlay: QWidget) -> Callable[[], None]:
+    """Build the toggle-overlay hook: show or hide the Floating overlay (T28)."""
+
+    def toggle_overlay() -> None:
+        overlay.setVisible(not overlay.isVisible())
+
+    return toggle_overlay
+
+
+def make_toggle_mute_handler(
+    *, tray: TrayIcon, overlay: OverlayShell, link: SidecarLink | None
+) -> Callable[[], None]:
+    """Build the toggle-mute hook: mute You via the Facade verb (T28).
+
+    Tracks the verb response via ``FacadeClient.is_muted`` (no mute event on
+    the wire), then refreshes the menu check state and dims the overlay lines.
+    The menu is re-checked from the tracked state every call because a
+    checkable action toggles itself before the hook runs.
+    """
+
+    def toggle_mute() -> None:
+        client = link.client if link is not None else None
+        if client is None:
+            tray.set_you_muted(False)
+            return
+        try:
+            client.set_mute("you", not client.is_muted("you"))
+        except (OSError, ConnectionError, TimeoutError, FacadeError):
+            pass
+        muted = client.is_muted("you")
+        tray.set_you_muted(muted)
+        overlay.transcript.set_side_muted("you", muted)
+
+    return toggle_mute
+
+
+def make_start_meeting_handler(
+    *, tray: TrayIcon, link: SidecarLink | None
+) -> Callable[[], None]:
+    """Build the start-meeting hook: begin capture and flip the tray (T28).
+
+    ``start_meeting`` on the wire starts capture (readiness events follow on
+    the same connection); a successful start flips the tray to meeting state.
+    """
+
+    def start_meeting() -> None:
+        client = link.client if link is not None else None
+        if client is None:
+            return
+        try:
+            client.start_meeting()
+        except (OSError, ConnectionError, TimeoutError, FacadeError):
+            return
+        tray.set_meeting_active(True)
+
+    return start_meeting
 
 
 def make_quit_handler(
