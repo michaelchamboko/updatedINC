@@ -95,6 +95,9 @@ class SettingsStore:
             encoding="utf-8",
         )
         tmp.replace(self._path)
+        # The file holds an API key; keep it owner-only where the OS allows.
+        if os.name != "nt":
+            os.chmod(self._path, 0o600)
 
 
 class SettingsProblem(NamedTuple):

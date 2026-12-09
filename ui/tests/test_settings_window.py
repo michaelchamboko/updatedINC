@@ -99,7 +99,8 @@ def test_settings_fields_are_visible_and_editable(qapp) -> None:  # noqa: ANN001
         window.close()
 
 
-def test_settings_ok_and_close_buttons_just_close(qapp) -> None:  # noqa: ANN001
+def test_settings_ok_and_close_buttons_close_the_window(qapp) -> None:  # noqa: ANN001
+    # No store and empty fields: OK still closes (nothing to save).
     window = SettingsWindow()
     window.show()
     try:
