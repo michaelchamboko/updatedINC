@@ -38,6 +38,9 @@ class FakeSidecar:
         self._segment_counter = 0
         self._you_muted = False
         self._them_muted = False
+        # Answer sessions (T21): one per successful ask, id carries into T22 events.
+        self._answers: list[dict[str, Any]] = []
+        self._answer_counter = 0
 
     def start(self) -> None:
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -242,6 +245,8 @@ class FakeSidecar:
             return self._meeting_status(id_)
         if verb == "set_mute":
             return self._set_mute(id_, params)
+        if verb == "ask":
+            return self._ask(id_, params)
         if verb == "":
             return _fail(id_, "bad_request", "missing verb").to_line()
         handler = self._handlers.get(verb)
@@ -368,6 +373,57 @@ class FakeSidecar:
         else:
             self._them_muted = muted
         return Response(id=id_, ok=True, result={"side": side, "muted": muted}).to_line()
+
+    def _ask(self, id_: Any, params: dict[str, Any]) -> str:
+        """Create an answer session; mirrors core/src/facade.rs::ask (T21)."""
+        known = ("question", "meeting_id", "workspace_id")
+        for key in params:
+            if key not in known:
+                return _fail(id_, "bad_request", f"unknown field: {key}").to_line()
+        question = params.get("question")
+        if not isinstance(question, str) or not question.strip():
+            return _fail(id_, "bad_request", "missing question").to_line()
+        meeting_raw = params.get("meeting_id")
+        if meeting_raw is not None and (
+            not isinstance(meeting_raw, str) or not meeting_raw
+        ):
+            return _fail(
+                id_, "bad_request", "meeting_id must be a non-empty string"
+            ).to_line()
+        workspace_raw = params.get("workspace_id")
+        if workspace_raw is not None and (
+            not isinstance(workspace_raw, str) or not workspace_raw
+        ):
+            return _fail(
+                id_, "bad_request", "workspace_id must be a non-empty string"
+            ).to_line()
+        meeting_id = meeting_raw if isinstance(meeting_raw, str) else None
+        workspace_id = workspace_raw if isinstance(workspace_raw, str) else None
+        if meeting_id is None and workspace_id is None:
+            return _fail(id_, "bad_request", "missing scope").to_line()
+        if meeting_id is not None:
+            if self._meeting_id is None:
+                return _fail(id_, "no_active_meeting", "no meeting is active").to_line()
+            if self._meeting_id != meeting_id:
+                return _fail(
+                    id_,
+                    "meeting_not_found",
+                    f"meeting {meeting_id} is not the active meeting",
+                ).to_line()
+        self._answer_counter += 1
+        answer_id = f"ans-{self._answer_counter}"
+        # Stub provider: deterministic, no cloud credentials (T23 routes real ones).
+        self._answers.append(
+            {
+                "id": answer_id,
+                "question": question,
+                "meeting_id": meeting_id,
+                "workspace_id": workspace_id,
+                "status": "ready",
+                "text": f"Stub answer: {question}",
+            }
+        )
+        return Response(id=id_, ok=True, result={"answer_id": answer_id}).to_line()
 
     def _handshake(self, id_: Any, params: dict[str, Any]) -> str:
         asked = params.get("protocol")

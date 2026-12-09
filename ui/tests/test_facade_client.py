@@ -617,3 +617,93 @@ def test_stt_connection_status_model_parses_golden() -> None:
     assert status.provider == "deepgram"
     assert status.state == "connected"
     assert status.message == ""
+
+
+# --- T21: Ask verb and answer session ---
+
+
+def test_ask_creates_an_answer_session(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        started = client.start_meeting(title="Weekly sync", workspace_id="w1")
+        result = client.ask(
+            "What was agreed?",
+            meeting_id=started["meeting_id"],
+            workspace_id="w1",
+        )
+        assert result == {"answer_id": "ans-1"}
+        answers = fake_sidecar._answers
+        assert len(answers) == 1
+        session = answers[0]
+        assert session["id"] == "ans-1"
+        assert session["question"] == "What was agreed?"
+        assert session["meeting_id"] == started["meeting_id"]
+        assert session["workspace_id"] == "w1"
+        assert session["status"] == "ready"
+        assert "What was agreed?" in session["text"]
+
+
+def test_ask_matches_the_response_golden(fake_sidecar: FakeSidecar) -> None:
+    from tests.test_facade_protocol import load_golden
+
+    golden = load_golden("facade_response_ask")
+    with FacadeClient(fake_sidecar.port) as client:
+        started = client.start_meeting()
+        result = client.ask("What was agreed?", meeting_id=started["meeting_id"])
+        assert result == golden["result"]
+
+
+def test_ask_stub_answers_without_credentials(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        result = client.ask("Hello?", workspace_id="w1")
+        session = fake_sidecar._answers[-1]
+        assert session["text"].startswith("Stub answer:")
+        assert result["answer_id"] == session["id"]
+
+
+def test_ask_accepts_workspace_scope_without_a_meeting(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        result = client.ask("Hello?", workspace_id="w1")
+        assert result["answer_id"] == "ans-1"
+        assert fake_sidecar._answers[0]["meeting_id"] is None
+
+
+def test_ask_rejects_an_empty_question(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        with pytest.raises(FacadeError) as excinfo:
+            client.ask("", workspace_id="w1")
+        assert excinfo.value.code == "bad_request"
+        assert excinfo.value.message == "missing question"
+
+
+def test_ask_rejects_missing_scope(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        with pytest.raises(FacadeError) as excinfo:
+            client.ask("Hello?")
+        assert excinfo.value.code == "bad_request"
+        assert excinfo.value.message == "missing scope"
+
+
+def test_ask_with_meeting_scope_requires_an_active_meeting(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        with pytest.raises(FacadeError) as excinfo:
+            client.ask("Hello?", meeting_id="m1")
+        assert excinfo.value.code == "no_active_meeting"
+
+
+def test_ask_with_a_different_meeting_id_fails(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        client.start_meeting()
+        with pytest.raises(FacadeError) as excinfo:
+            client.ask("Hello?", meeting_id="other")
+        assert excinfo.value.code == "meeting_not_found"
+
+
+def test_ask_rejects_unknown_fields(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        with pytest.raises(FacadeError) as excinfo:
+            client.request(
+                "ask",
+                {"question": "Hello?", "workspace_id": "w1", "extra": 1},
+            )
+        assert excinfo.value.code == "bad_request"
+        assert excinfo.value.message == "unknown field: extra"

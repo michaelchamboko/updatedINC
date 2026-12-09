@@ -9,7 +9,7 @@ use crate::audio::per_app::ThemSourceStatus;
 use crate::events::{Emit, EventEmit};
 use crate::stt::provider::TranscriptResult;
 use crate::stt::{emit_segment, TranscriptSegmentPayload};
-use crate::state::{MeetingSession, MeetingStatus};
+use crate::state::{AnswerSession, MeetingSession, MeetingStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
@@ -319,6 +319,23 @@ impl SttStatusMachine {
     }
 }
 
+/// How an answer session gets its text. T23 routes this to real providers;
+/// T21 ships only [`StubAnswerProvider`] so answers work without credentials.
+pub trait AnswerProvider {
+    /// Answer `question` for a session. `Err` is a structured failure the
+    /// verb turns into `ok:false` — never a dropped request.
+    fn answer(&self, question: &str) -> Result<String, String>;
+}
+
+/// Deterministic stub: answers without cloud credentials (AC 3).
+pub struct StubAnswerProvider;
+
+impl AnswerProvider for StubAnswerProvider {
+    fn answer(&self, question: &str) -> Result<String, String> {
+        Ok(format!("Stub answer: {question}"))
+    }
+}
+
 /// One Facade connection's state (session identity after handshake, Meeting session).
 #[derive(Debug, Clone)]
 pub struct Facade {
@@ -337,6 +354,10 @@ pub struct Facade {
     them_muted: bool,
     /// Counter for generated segment ids (`seg-1`, `seg-2`, ...).
     segment_counter: u64,
+    /// Answer sessions created by `ask` (T22 streams from these).
+    answers: Vec<AnswerSession>,
+    /// Counter for generated answer ids (`ans-1`, `ans-2`, ...).
+    answer_counter: u64,
 }
 
 impl Default for Facade {
@@ -357,6 +378,8 @@ impl Facade {
             you_muted: false,
             them_muted: false,
             segment_counter: 0,
+            answers: Vec::new(),
+            answer_counter: 0,
         }
     }
 
@@ -406,6 +429,11 @@ impl Facade {
         self.meeting.as_ref()
     }
 
+    /// Answer sessions created by `ask`, in creation order (T22 seam).
+    pub fn answers(&self) -> &[AnswerSession] {
+        &self.answers
+    }
+
     /// Answer one request line. Returns the response line (no trailing newline),
     /// or `None` for an empty line (skipped, no reply).
     pub fn handle_line(&mut self, line: &str) -> Option<String> {
@@ -446,6 +474,7 @@ impl Facade {
             "stop_meeting" => self.stop_meeting(id, &params),
             "meeting_status" => self.meeting_status(id),
             "set_mute" => self.set_mute(id, &params),
+            "ask" => self.ask(id, &params),
             "" => error_response(id, "bad_request", "missing verb"),
             other => error_response(id, "unknown_verb", &format!("unknown verb: {other}")),
         }
@@ -629,6 +658,77 @@ impl Facade {
                 "side": side,
                 "muted": muted,
             })),
+            error: None,
+        }
+    }
+
+    /// `ask`: create an answer session for a question in meeting/workspace scope
+    /// and fill it via the provider seam ([`StubAnswerProvider`] in T21).
+    /// Matches contracts/fixtures/facade_request_ask.json and
+    /// facade_response_ask.json (`question` / `meeting_id` / `workspace_id` /
+    /// `answer_id`). Errors are structured failures, never dropped requests.
+    fn ask(&mut self, id: Value, params: &Value) -> Response {
+        // Schema is the golden params object: question + meeting/workspace scope.
+        const KNOWN: [&str; 3] = ["question", "meeting_id", "workspace_id"];
+        if let Some(obj) = params.as_object() {
+            for key in obj.keys() {
+                if !KNOWN.contains(&key.as_str()) {
+                    return error_response(id, "bad_request", &format!("unknown field: {key}"));
+                }
+            }
+        }
+        let question = params.get("question").and_then(Value::as_str).unwrap_or("");
+        if question.trim().is_empty() {
+            return error_response(id, "bad_request", "missing question");
+        }
+        let meeting_id = match params.get("meeting_id") {
+            Some(Value::Null) | None => None,
+            Some(v) => match v.as_str() {
+                Some(s) if !s.is_empty() => Some(s.to_string()),
+                _ => return error_response(id, "bad_request", "meeting_id must be a non-empty string"),
+            },
+        };
+        let workspace_id = match params.get("workspace_id") {
+            Some(Value::Null) | None => None,
+            Some(v) => match v.as_str() {
+                Some(s) if !s.is_empty() => Some(s.to_string()),
+                _ => return error_response(id, "bad_request", "workspace_id must be a non-empty string"),
+            },
+        };
+        if meeting_id.is_none() && workspace_id.is_none() {
+            return error_response(id, "bad_request", "missing scope");
+        }
+        // Meeting scope requires an active meeting with that id.
+        if let Some(asked) = meeting_id.as_deref() {
+            let Some(session) = self.meeting.as_ref().filter(|m| m.status == MeetingStatus::Active) else {
+                return error_response(id, "no_active_meeting", "no meeting is active");
+            };
+            if session.id != asked {
+                return error_response(
+                    id,
+                    "meeting_not_found",
+                    &format!("meeting {asked} is not the active meeting"),
+                );
+            }
+        }
+        self.answer_counter += 1;
+        let answer_id = format!("ans-{}", self.answer_counter);
+        let provider = StubAnswerProvider;
+        let text = match provider.answer(question) {
+            Ok(text) => text,
+            Err(message) => return error_response(id, "provider_failed", &message),
+        };
+        self.answers.push(AnswerSession::ready(
+            answer_id.clone(),
+            question.to_string(),
+            meeting_id,
+            workspace_id,
+            text,
+        ));
+        Response {
+            id,
+            ok: true,
+            result: Some(json!({ "answer_id": answer_id })),
             error: None,
         }
     }
@@ -2154,6 +2254,161 @@ mod tests {
             emitted, golden,
             "emit-exact against facade_event_stt_connection_status.json"
         );
+    }
+
+    // --- T21: Ask verb and answer session ---
+
+    #[test]
+    fn golden_ask_response_matches_handle_line() {
+        let golden = crate::contract::read("facade_response_ask");
+        let mut facade = facade_with_meeting();
+        let mut req = crate::contract::read("facade_request_ask");
+        // The golden request names meeting m1; retarget it at the live id.
+        let meeting_id = facade.meeting().unwrap().id.clone();
+        req["params"]["meeting_id"] = json!(meeting_id);
+        let out = facade
+            .handle_line(&serde_json::to_string(&req).unwrap())
+            .expect("ask answers");
+        // First ask is ans-1: emit-exact against the golden answer_id.
+        assert_eq!(parse(&out), golden, "ask response drifted from facade_response_ask.json");
+    }
+
+    #[test]
+    fn ask_creates_an_answer_session_record() {
+        let mut facade = facade_with_meeting();
+        let meeting_id = facade.meeting().unwrap().id.clone();
+        let req = json!({
+            "id": "a1",
+            "verb": "ask",
+            "params": {
+                "question": "What was agreed?",
+                "meeting_id": meeting_id,
+                "workspace_id": "w1",
+            },
+        });
+        let out = facade.handle_line(&req.to_string()).unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["result"]["answer_id"], "ans-1");
+        let session = facade.answers().last().expect("answer session exists");
+        assert_eq!(session.id, "ans-1");
+        assert_eq!(session.question, "What was agreed?");
+        assert_eq!(session.meeting_id.as_deref(), Some(meeting_id.as_str()));
+        assert_eq!(session.workspace_id.as_deref(), Some("w1"));
+        assert_eq!(session.status, crate::state::AnswerStatus::Ready);
+    }
+
+    #[test]
+    fn stub_answers_without_cloud_credentials() {
+        let mut facade = facade_with_meeting();
+        let meeting_id = facade.meeting().unwrap().id.clone();
+        let req = json!({
+            "id": "a1",
+            "verb": "ask",
+            "params": { "question": "What was agreed?", "meeting_id": meeting_id },
+        });
+        facade.handle_line(&req.to_string()).unwrap();
+        let session = facade.answers().last().unwrap();
+        assert!(
+            session.text.contains("What was agreed?"),
+            "stub is deterministic from the question, got {:?}",
+            session.text
+        );
+        assert!(session.text.starts_with("Stub answer:"), "got {:?}", session.text);
+    }
+
+    #[test]
+    fn ask_ids_count_up() {
+        let mut facade = facade_with_meeting();
+        let meeting_id = facade.meeting().unwrap().id.clone();
+        for (n, q) in [(1u64, "One?"), (2, "Two?")] {
+            let req = json!({
+                "id": format!("a{n}"),
+                "verb": "ask",
+                "params": { "question": q, "meeting_id": meeting_id },
+            });
+            let out = facade.handle_line(&req.to_string()).unwrap();
+            assert_eq!(parse(&out)["result"]["answer_id"], format!("ans-{n}"));
+        }
+        assert_eq!(facade.answers().len(), 2);
+    }
+
+    #[test]
+    fn ask_accepts_workspace_scope_without_a_meeting() {
+        let mut facade = Facade::new();
+        let out = facade
+            .handle_line(r#"{"id":"a1","verb":"ask","params":{"question":"Hello?","workspace_id":"w1"}}"#)
+            .unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["result"]["answer_id"], "ans-1");
+        let session = facade.answers().last().unwrap();
+        assert!(session.meeting_id.is_none());
+        assert_eq!(session.workspace_id.as_deref(), Some("w1"));
+    }
+
+    #[test]
+    fn ask_rejects_an_empty_question() {
+        let mut facade = facade_with_meeting();
+        let out = facade
+            .handle_line(r#"{"id":"a1","verb":"ask","params":{"question":"","workspace_id":"w1"}}"#)
+            .unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "bad_request");
+        assert_eq!(value["error"]["message"], "missing question");
+        assert!(facade.answers().is_empty(), "no session for a failed ask");
+
+        let out = facade
+            .handle_line(r#"{"id":"a2","verb":"ask","params":{"workspace_id":"w1"}}"#)
+            .unwrap();
+        assert_eq!(parse(&out)["error"]["message"], "missing question");
+    }
+
+    #[test]
+    fn ask_rejects_missing_scope() {
+        let mut facade = Facade::new();
+        let out = facade
+            .handle_line(r#"{"id":"a1","verb":"ask","params":{"question":"Hello?"}}"#)
+            .unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "bad_request");
+        assert_eq!(value["error"]["message"], "missing scope");
+    }
+
+    #[test]
+    fn ask_with_meeting_scope_requires_an_active_meeting() {
+        let mut facade = Facade::new();
+        let out = facade
+            .handle_line(r#"{"id":"a1","verb":"ask","params":{"question":"Hello?","meeting_id":"m1"}}"#)
+            .unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "no_active_meeting");
+    }
+
+    #[test]
+    fn ask_with_a_different_meeting_id_fails() {
+        let mut facade = facade_with_meeting();
+        let out = facade
+            .handle_line(r#"{"id":"a1","verb":"ask","params":{"question":"Hello?","meeting_id":"other"}}"#)
+            .unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "meeting_not_found");
+    }
+
+    #[test]
+    fn ask_rejects_unknown_fields() {
+        let mut facade = Facade::new();
+        let out = facade
+            .handle_line(r#"{"id":"a1","verb":"ask","params":{"question":"Hello?","workspace_id":"w1","extra":1}}"#)
+            .unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "bad_request");
+        assert_eq!(value["error"]["message"], "unknown field: extra");
     }
 
     #[test]

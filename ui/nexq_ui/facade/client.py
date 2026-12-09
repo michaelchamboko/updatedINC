@@ -108,6 +108,20 @@ class FacadeClient:
         """Mute or unmute one stream (``you`` or ``them``); returns {side, muted}."""
         return self.request("set_mute", {"side": side, "muted": muted})
 
+    def ask(
+        self,
+        question: str,
+        meeting_id: str | None = None,
+        workspace_id: str | None = None,
+    ) -> Any:
+        """Ask a question in meeting/workspace scope; returns {answer_id}."""
+        params: dict[str, Any] = {"question": question}
+        if meeting_id is not None:
+            params["meeting_id"] = meeting_id
+        if workspace_id is not None:
+            params["workspace_id"] = workspace_id
+        return self.request("ask", params)
+
     def request(
         self, verb: str, params: dict[str, Any] | None = None, timeout: float | None = None
     ) -> Any:

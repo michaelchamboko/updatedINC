@@ -273,6 +273,48 @@ impl MeetingSession {
     }
 }
 
+/// Lifecycle of a Facade answer session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerStatus {
+    /// Created and the stub has filled `text`. T22 streams tokens + end from here.
+    Ready,
+}
+
+/// An answer session record: one `ask` → one session. The id is what
+/// `answer_token` / `answer_end` events will carry (T22 streams from this).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnswerSession {
+    pub id: String,
+    pub question: String,
+    /// Meeting scope, when the ask named one.
+    pub meeting_id: Option<String>,
+    /// Workspace scope, when the ask named one.
+    pub workspace_id: Option<String>,
+    pub status: AnswerStatus,
+    /// Answer text from the provider seam (stub in T21).
+    pub text: String,
+}
+
+impl AnswerSession {
+    /// A ready session with its id, question, scope, and answer text.
+    pub fn ready(
+        id: impl Into<String>,
+        question: impl Into<String>,
+        meeting_id: Option<String>,
+        workspace_id: Option<String>,
+        text: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            question: question.into(),
+            meeting_id,
+            workspace_id,
+            status: AnswerStatus::Ready,
+            text: text.into(),
+        }
+    }
+}
+
 impl Default for AppState {
     fn default() -> Self {
         Self::new()
