@@ -60,6 +60,7 @@ class SettingsWindow(QWidget):
         provider_key = QLineEdit(providers)
         provider_key.setObjectName("settingsProvidersApiKey")
         provider_key.setPlaceholderText(self.tr("API key"))
+        provider_key.setEchoMode(QLineEdit.EchoMode.Password)
         providers_form.addRow(self.tr("API key"), provider_key)
         layout.addWidget(providers)
 

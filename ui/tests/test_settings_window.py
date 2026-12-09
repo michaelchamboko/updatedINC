@@ -9,7 +9,7 @@ from __future__ import annotations
 import threading
 
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QLineEdit
+from PySide6.QtWidgets import QLineEdit, QWidget
 
 from nexq_ui.app import wire_tray_actions
 from nexq_ui.overlay.link import STATUS_CONNECTED, SidecarLink
@@ -67,7 +67,7 @@ def test_settings_window_has_stt_providers_and_paths_sections(qapp) -> None:  # 
             "settingsProvidersGroup",
             "settingsPathsGroup",
         ):
-            assert window.findChild(object, name) is not None, name
+            assert window.findChild(QWidget, name) is not None, name
     finally:
         window.close()
 
@@ -90,6 +90,9 @@ def test_settings_fields_are_visible_and_editable(qapp) -> None:  # noqa: ANN001
             field.setText(value)
             qapp.processEvents()
             assert field.text() == value
+        assert _field(window, "settingsProvidersApiKey").echoMode() == (
+            QLineEdit.EchoMode.Password
+        )
     finally:
         window.close()
 
@@ -98,7 +101,7 @@ def test_settings_ok_and_close_buttons_just_close(qapp) -> None:  # noqa: ANN001
     window = SettingsWindow()
     window.show()
     try:
-        ok = window.findChild(object, "settingsOk")
+        ok = window.findChild(QWidget, "settingsOk")
         assert ok is not None
         ok.click()
         qapp.processEvents()
@@ -106,7 +109,7 @@ def test_settings_ok_and_close_buttons_just_close(qapp) -> None:  # noqa: ANN001
 
         window.show()
         qapp.processEvents()
-        close = window.findChild(object, "settingsClose")
+        close = window.findChild(QWidget, "settingsClose")
         assert close is not None
         close.click()
         qapp.processEvents()
