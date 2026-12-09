@@ -52,6 +52,7 @@ class FacadeClient:
         self._closing = False
         self._next_id = 0
         self._session_id: str | None = None
+        self._muted: dict[str, bool] = {}
 
     @property
     def session_id(self) -> str | None:
@@ -107,8 +108,22 @@ class FacadeClient:
         return self.request("meeting_status")
 
     def set_mute(self, side: str, muted: bool) -> Any:
-        """Mute or unmute one stream (``you`` or ``them``); returns {side, muted}."""
-        return self.request("set_mute", {"side": side, "muted": muted})
+        """Mute or unmute one stream (``you`` or ``them``); returns {side, muted}.
+
+        Tracks the verb response so the UI can render a muted side without
+        a separate mute event (there is none on the wire).
+        """
+        result = self.request("set_mute", {"side": side, "muted": muted})
+        if isinstance(result, dict):
+            result_side = result.get("side")
+            result_muted = result.get("muted")
+            if isinstance(result_side, str) and isinstance(result_muted, bool):
+                self._muted[result_side] = result_muted
+        return result
+
+    def is_muted(self, side: str) -> bool:
+        """Whether the last successful ``set_mute`` marked `side` muted."""
+        return self._muted.get(side, False)
 
     def ask(
         self,

@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+from typing import Callable
+
 from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
+from nexq_ui.facade import Event, TranscriptSegment
 from nexq_ui.overlay.link import (
     STATUS_CONNECTED,
     STATUS_CONNECTING,
     SidecarLink,
 )
+from nexq_ui.overlay.transcript import TranscriptView
+
+TRANSCRIPT_EVENTS = frozenset({"transcript_update", "transcript_final"})
 
 
 class OverlayShell(QWidget):
-    """Always-on-top HUD: transcript and answer panes land here later.
+    """Always-on-top HUD: live transcript under the status line.
 
     Top-level by design: this widget never takes a parent, so closing the
     launcher cannot destroy the overlay (spec user story 23).
@@ -39,24 +45,49 @@ class OverlayShell(QWidget):
         title.setObjectName("overlayTitle")
         status = QLabel(self.tr("Sidecar not connected"), self)
         status.setObjectName("overlayStatus")
+        transcript = TranscriptView(self)
+        transcript.setObjectName("overlayTranscript")
         layout.addWidget(title)
         layout.addWidget(status)
+        layout.addWidget(transcript, 1)
 
         self._status_label = status
+        self._transcript = transcript
         self._drag_origin: QPoint | None = None
+        self._link: SidecarLink | None = None
+        self._unsubscribe_events: Callable[[], None] | None = None
         self._status_applied.connect(self._apply_status)
 
+    @property
+    def transcript(self) -> TranscriptView:
+        """The live You/Them transcript pane."""
+        return self._transcript
+
     def set_link(self, link: SidecarLink) -> None:
-        """Mirror the link's connection status into the status label.
+        """Mirror the link's connection status and subscribe to live events.
 
         Safe to call from any thread via the link's callbacks.
         """
-        link.on_status(self.report_status)
+        self._link = link
+        link.on_status(self._on_link_status)
         self._apply_status(link.status)
+        self._resubscribe_client()
 
     def report_status(self, status: str) -> None:
         """Show a Sidecar connection status; safe from any thread."""
         self._status_applied.emit(status)
+
+    def set_mute(self, side: str, muted: bool) -> None:
+        """Mute or unmute one stream (``you``/``them``) and dim its lines.
+
+        Mute state comes from the ``set_mute`` verb response via
+        ``FacadeClient.is_muted``; there is no mute event on the wire.
+        """
+        client = self._link.client if self._link is not None else None
+        if client is not None:
+            client.set_mute(side, muted)
+            muted = client.is_muted(side)
+        self._transcript.set_side_muted(side, muted)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -83,6 +114,30 @@ class OverlayShell(QWidget):
             event.accept()
             return
         super().mouseReleaseEvent(event)
+
+    def _on_link_status(self, status: str) -> None:
+        self.report_status(status)
+        # Subscribe on the link thread as soon as a live client exists:
+        # waiting for the Qt thread would miss early transcript events.
+        self._resubscribe_client()
+
+    def _resubscribe_client(self) -> None:
+        if self._unsubscribe_events is not None:
+            self._unsubscribe_events()
+            self._unsubscribe_events = None
+        client = self._link.client if self._link is not None else None
+        if client is not None:
+            self._unsubscribe_events = client.on_event(self._on_facade_event)
+
+    def _on_facade_event(self, event: Event) -> None:
+        """Reader thread: parse here, widgets only via Signal."""
+        if event.event not in TRANSCRIPT_EVENTS or not isinstance(event.payload, dict):
+            return
+        try:
+            segment = TranscriptSegment.from_payload(event.payload)
+        except (KeyError, TypeError, ValueError):
+            return
+        self._transcript.report_segment(segment)
 
     def _apply_status(self, status: str) -> None:
         self._status_label.setText(self._status_text(status))
