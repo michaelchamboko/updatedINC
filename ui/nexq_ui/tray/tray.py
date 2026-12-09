@@ -28,6 +28,7 @@ class TrayIcon(QObject):
     """
 
     _meeting_applied = Signal(bool)
+    _muted_applied = Signal(bool)
 
     def __init__(
         self,
@@ -55,6 +56,7 @@ class TrayIcon(QObject):
         self._build_menu()
         self._tray.setContextMenu(self._menu)
         self._meeting_applied.connect(self._apply_meeting_active)
+        self._muted_applied.connect(self._apply_you_muted)
 
     def menu(self) -> QMenu:
         """The tray context menu (test surface; the OS shows it on click)."""
@@ -74,13 +76,12 @@ class TrayIcon(QObject):
         self._meeting_applied.emit(active)
 
     def set_you_muted(self, muted: bool) -> None:
-        """Check or uncheck the Mute action; call from the Qt thread.
+        """Check or uncheck the Mute action; safe from any thread.
 
         Mute state comes from the ``set_mute`` verb response via
         ``FacadeClient.is_muted``; there is no mute event on the wire.
         """
-        if self._mute_action is not None:
-            self._mute_action.setChecked(muted)
+        self._muted_applied.emit(muted)
 
     def set_quit_handler(self, handler: Callable[[], None]) -> None:
         """Replace the Quit hook (used by app wiring and tests)."""
@@ -159,6 +160,10 @@ class TrayIcon(QObject):
         self._meeting_active = active
         self._tray.setIcon(icon_for_meeting(active))
 
+    def _apply_you_muted(self, muted: bool) -> None:
+        if self._mute_action is not None:
+            self._mute_action.setChecked(muted)
+
 
 def sync_meeting_state(tray: TrayIcon, link: SidecarLink, status: str) -> None:
     """Point the tray icon at idle vs meeting from the Facade meeting state.
@@ -204,6 +209,7 @@ def make_toggle_mute_handler(
         client = link.client if link is not None else None
         if client is None:
             tray.set_you_muted(False)
+            overlay.transcript.set_side_muted("you", False)
             return
         try:
             client.set_mute("you", not client.is_muted("you"))

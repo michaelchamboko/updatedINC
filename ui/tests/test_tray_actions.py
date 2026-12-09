@@ -12,7 +12,7 @@ import threading
 from PySide6.QtGui import QAction
 
 from nexq_ui.app import wire_tray_actions
-from nexq_ui.facade import FacadeError
+from nexq_ui.facade import Event, FacadeError
 from nexq_ui.overlay.link import STATUS_CONNECTED, SidecarLink
 from nexq_ui.overlay.shell import OverlayShell
 from nexq_ui.tray.tray import (
@@ -69,9 +69,7 @@ def test_toggle_overlay_handler_shows_and_hides_the_overlay(qapp) -> None:  # no
         overlay.close()
 
 
-def test_overlay_menu_action_toggles_overlay_visibility(
-    qapp, fake_sidecar: FakeSidecar  # noqa: ANN001
-) -> None:
+def test_overlay_menu_action_toggles_overlay_visibility(qapp) -> None:  # noqa: ANN001
     overlay = OverlayShell()
     overlay.show()
     tray = TrayIcon()
@@ -98,8 +96,10 @@ def test_mute_menu_item_is_checkable_and_tracks_set_you_muted(qapp) -> None:  # 
         assert mute.isCheckable() is True
         assert mute.isChecked() is False
         tray.set_you_muted(True)
+        qapp.processEvents()
         assert mute.isChecked() is True
         tray.set_you_muted(False)
+        qapp.processEvents()
         assert mute.isChecked() is False
     finally:
         tray.hide()
@@ -212,7 +212,7 @@ def test_start_meeting_handler_begins_capture_and_flips_the_tray(
         try:
             client = link.client
             assert client is not None
-            events: queue.Queue = queue.Queue()
+            events: queue.Queue[Event] = queue.Queue()
             client.on_event(events.put)
 
             _action_by_name(tray, "trayStartMeeting").trigger()
