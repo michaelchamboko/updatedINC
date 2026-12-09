@@ -48,6 +48,8 @@ class FacadeClient:
         self._pending_lock = threading.Lock()
         self._pending: dict[Any, Future[Any]] = {}
         self._callbacks: list[EventCallback] = []
+        self._disconnect_callbacks: list[Callable[[], None]] = []
+        self._closing = False
         self._next_id = 0
         self._session_id: str | None = None
 
@@ -168,7 +170,21 @@ class FacadeClient:
 
         return unsubscribe
 
+    def on_disconnect(self, callback: Callable[[], None]) -> Callable[[], None]:
+        """Subscribe to unexpected connection loss (not explicit close).
+
+        Returns an unsubscribe callable. Callbacks run on the reader thread.
+        """
+        self._disconnect_callbacks.append(callback)
+
+        def unsubscribe() -> None:
+            if callback in self._disconnect_callbacks:
+                self._disconnect_callbacks.remove(callback)
+
+        return unsubscribe
+
     def close(self) -> None:
+        self._closing = True
         sock, self._sock = self._sock, None
         thread, self._thread = self._thread, None
         if sock is not None:
@@ -211,6 +227,12 @@ class FacadeClient:
         except OSError:
             pass
         self._fail_pending(ConnectionError("connection closed"))
+        if not self._closing:
+            for callback in list(self._disconnect_callbacks):
+                try:
+                    callback()
+                except Exception:
+                    pass
 
     def _dispatch(self, event: Event) -> None:
         for callback in list(self._callbacks):

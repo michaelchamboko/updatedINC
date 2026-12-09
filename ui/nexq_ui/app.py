@@ -5,9 +5,25 @@ from __future__ import annotations
 import sys
 
 
+def _parse_port(args: list[str]) -> int | None:
+    """Read `--port N` from args; None when absent."""
+    for i, arg in enumerate(args):
+        if arg == "--port" and i + 1 < len(args):
+            try:
+                return int(args[i + 1])
+            except ValueError:
+                return None
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Start the UI. Returns a process exit code."""
+    """Start the UI. Returns a process exit code.
+
+    The overlay is created without a parent so it outlives a launcher window
+    (AC 2). Pass `--port N` to connect to a Sidecar on that Facade port.
+    """
     args = list(sys.argv[1:] if argv is None else argv)
+    port = _parse_port(args)
     # Import Qt here so `python -c "import nexq_ui.app"` stays light until run.
     from PySide6.QtWidgets import QApplication
 
@@ -15,11 +31,20 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName("NexQ Native")
     app.setOrganizationName("NexQ Native")
 
+    from nexq_ui.overlay.link import SidecarLink
     from nexq_ui.overlay.shell import OverlayShell
 
     overlay = OverlayShell()
+    link = SidecarLink(port) if port is not None else None
+    if link is not None:
+        overlay.set_link(link)
+        link.start()
     overlay.show()
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        if link is not None:
+            link.close()
 
 
 if __name__ == "__main__":

@@ -22,8 +22,9 @@ Handler = Callable[[dict[str, Any]], Any]
 class FakeSidecar:
     """Start one in tests and point a FacadeClient at its port."""
 
-    def __init__(self, server_version: str = "0.0.0-fake") -> None:
+    def __init__(self, server_version: str = "0.0.0-fake", port: int = 0) -> None:
         self.server_version = server_version
+        self._bind_port = port
         self._listener: socket.socket | None = None
         self._accept_thread: threading.Thread | None = None
         self._conns: list[socket.socket] = []
@@ -49,7 +50,7 @@ class FakeSidecar:
 
     def start(self) -> None:
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        listener.bind(("127.0.0.1", 0))
+        listener.bind(("127.0.0.1", self._bind_port))
         listener.listen()
         self._listener = listener
         self._accept_thread = threading.Thread(
