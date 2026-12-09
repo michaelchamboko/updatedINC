@@ -41,6 +41,7 @@ class SidecarLink:
         self._callbacks: list[StatusCallback] = []
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._wake = threading.Event()
         self._lost: threading.Event | None = None
         self._thread: threading.Thread | None = None
 
@@ -74,9 +75,23 @@ class SidecarLink:
         )
         self._thread.start()
 
+    def retarget(self, port: int) -> None:
+        """Point at a new Facade port (after a Sidecar restart) and reconnect.
+
+        The handshake re-runs on the next successful connect. Safe from any
+        thread.
+        """
+        self._port = port
+        with self._lock:
+            lost = self._lost
+        if lost is not None:
+            lost.set()
+        self._wake.set()
+
     def close(self) -> None:
         """Stop reconnecting and drop the connection."""
         self._stop.set()
+        self._wake.set()
         with self._lock:
             client, self._client = self._client, None
             lost, self._lost = self._lost, None
@@ -105,7 +120,7 @@ class SidecarLink:
                 if self._stop.is_set():
                     return
                 self._set_status(STATUS_DISCONNECTED)
-                if not self._reconnect or self._stop.wait(backoff):
+                if not self._reconnect or self._pause(backoff):
                     return
                 backoff = min(backoff * 2, self._backoff_max)
                 continue
@@ -126,9 +141,18 @@ class SidecarLink:
             if self._stop.is_set():
                 return
             self._set_status(STATUS_DISCONNECTED)
-            if not self._reconnect or self._stop.wait(backoff):
+            if not self._reconnect or self._pause(backoff):
                 return
             backoff = min(backoff * 2, self._backoff_max)
+
+    def _pause(self, backoff: float) -> bool:
+        """Wait out a reconnect backoff; True means stop.
+
+        Wakes early on `retarget` so a Sidecar restart re-connects at once.
+        """
+        self._wake.wait(backoff)
+        self._wake.clear()
+        return self._stop.is_set()
 
     def _set_status(self, status: str) -> None:
         self._status = status

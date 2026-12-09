@@ -4,11 +4,12 @@ Python owns the tray (no Tauri tray returns). Menu items for overlay, mute,
 start meeting, and settings call optional hooks. Quit (T27) tears down the UI
 and the SidecarLink; the overlay, mute, and meeting hooks (T28) come from the
 handler factories below and are wired in app.py. Settings stays a T30 seam.
+Restart Sidecar (T29) respawns a supervised Sidecar and re-handshakes.
 """
 
 from __future__ import annotations
 
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QAction, QIcon
@@ -18,6 +19,9 @@ from nexq_ui.facade import FacadeError
 from nexq_ui.overlay.link import STATUS_CONNECTED, SidecarLink
 from nexq_ui.overlay.shell import OverlayShell
 from nexq_ui.tray.icons import icon_for_meeting
+
+if TYPE_CHECKING:
+    from nexq_ui.sidecar_supervisor import SidecarSupervisor
 
 
 class TrayIcon(QObject):
@@ -29,6 +33,7 @@ class TrayIcon(QObject):
 
     _meeting_applied = Signal(bool)
     _muted_applied = Signal(bool)
+    _sidecar_dead_applied = Signal(bool)
 
     def __init__(
         self,
@@ -36,6 +41,7 @@ class TrayIcon(QObject):
         on_toggle_overlay: Callable[[], None] | None = None,
         on_toggle_mute: Callable[[], None] | None = None,
         on_start_meeting: Callable[[], None] | None = None,
+        on_restart_sidecar: Callable[[], None] | None = None,
         on_open_settings: Callable[[], None] | None = None,
         on_quit: Callable[[], None] | None = None,
         parent: QObject | None = None,
@@ -45,6 +51,7 @@ class TrayIcon(QObject):
         self._on_toggle_overlay = on_toggle_overlay
         self._on_toggle_mute = on_toggle_mute
         self._on_start_meeting = on_start_meeting
+        self._on_restart_sidecar = on_restart_sidecar
         self._on_open_settings = on_open_settings
         self._on_quit = on_quit
 
@@ -57,6 +64,7 @@ class TrayIcon(QObject):
         self._tray.setContextMenu(self._menu)
         self._meeting_applied.connect(self._apply_meeting_active)
         self._muted_applied.connect(self._apply_you_muted)
+        self._sidecar_dead_applied.connect(self._apply_sidecar_dead)
 
     def menu(self) -> QMenu:
         """The tray context menu (test surface; the OS shows it on click)."""
@@ -83,6 +91,10 @@ class TrayIcon(QObject):
         """
         self._muted_applied.emit(muted)
 
+    def set_sidecar_dead(self, dead: bool) -> None:
+        """Flag a dead Sidecar in the tooltip; safe from any thread."""
+        self._sidecar_dead_applied.emit(dead)
+
     def set_quit_handler(self, handler: Callable[[], None]) -> None:
         """Replace the Quit hook (used by app wiring and tests)."""
         self._on_quit = handler
@@ -98,6 +110,10 @@ class TrayIcon(QObject):
     def set_start_meeting_handler(self, handler: Callable[[], None]) -> None:
         """Replace the start-meeting hook (used by app wiring and tests)."""
         self._on_start_meeting = handler
+
+    def set_restart_sidecar_handler(self, handler: Callable[[], None]) -> None:
+        """Replace the restart-sidecar hook (used by app wiring and tests)."""
+        self._on_restart_sidecar = handler
 
     def show(self) -> None:
         """Show the tray icon."""
@@ -126,6 +142,10 @@ class TrayIcon(QObject):
         start.setObjectName("trayStartMeeting")
         start.triggered.connect(self._handle_start_meeting)
 
+        restart = self._menu.addAction(self.tr("Restart Sidecar"))
+        restart.setObjectName("trayRestartSidecar")
+        restart.triggered.connect(self._handle_restart_sidecar)
+
         settings = self._menu.addAction(self.tr("Settings"))
         settings.setObjectName("traySettings")
         settings.triggered.connect(self._handle_settings)
@@ -148,6 +168,10 @@ class TrayIcon(QObject):
         if self._on_start_meeting is not None:
             self._on_start_meeting()
 
+    def _handle_restart_sidecar(self) -> None:
+        if self._on_restart_sidecar is not None:
+            self._on_restart_sidecar()
+
     def _handle_settings(self) -> None:
         if self._on_open_settings is not None:
             self._on_open_settings()
@@ -163,6 +187,12 @@ class TrayIcon(QObject):
     def _apply_you_muted(self, muted: bool) -> None:
         if self._mute_action is not None:
             self._mute_action.setChecked(muted)
+
+    def _apply_sidecar_dead(self, dead: bool) -> None:
+        if dead:
+            self._tray.setToolTip(self.tr("NexQ Native - Sidecar exited"))
+        else:
+            self._tray.setToolTip(self.tr("NexQ Native"))
 
 
 def sync_meeting_state(tray: TrayIcon, link: SidecarLink, status: str) -> None:
@@ -244,20 +274,47 @@ def make_start_meeting_handler(
     return start_meeting
 
 
+def make_restart_sidecar_handler(
+    *, supervisor: SidecarSupervisor | None, link: SidecarLink | None
+) -> Callable[[], None]:
+    """Build the restart-sidecar hook: respawn and re-handshake (T29).
+
+    `SidecarSupervisor.restart` returns the new Facade port; the link retargets
+    and its reconnect loop handshakes on the fresh connection. A missing
+    supervisor (external `--port` mode) makes this a no-op.
+    """
+
+    def restart_sidecar() -> None:
+        if supervisor is None:
+            return
+        try:
+            port = supervisor.restart()
+        except (OSError, RuntimeError, TimeoutError):
+            return
+        if link is not None:
+            link.retarget(port)
+
+    return restart_sidecar
+
+
 def make_quit_handler(
     *,
     app: QApplication,
     overlay: QWidget,
     tray: TrayIcon,
     link: SidecarLink | None,
+    supervisor: SidecarSupervisor | None = None,
 ) -> Callable[[], None]:
-    """Build the Quit teardown: close the SidecarLink, hide the tray, exit Qt.
+    """Build the Quit teardown: stop the Sidecar child, close the SidecarLink,
+    hide the tray, exit Qt.
 
-    Safe to call more than once; SidecarLink.close is idempotent and the
-    widgets accept repeated hide/close.
+    Safe to call more than once; SidecarSupervisor.stop and SidecarLink.close
+    are idempotent and the widgets accept repeated hide/close.
     """
 
     def quit_handler() -> None:
+        if supervisor is not None:
+            supervisor.stop()
         if link is not None:
             link.close()
         tray.hide()

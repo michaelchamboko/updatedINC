@@ -112,6 +112,7 @@ def test_menu_lists_overlay_mute_start_meeting_settings_quit(qapp) -> None:  # n
             "trayOverlay",
             "trayMute",
             "trayStartMeeting",
+            "trayRestartSidecar",
             "traySettings",
             "trayQuit",
         ]
@@ -120,6 +121,7 @@ def test_menu_lists_overlay_mute_start_meeting_settings_quit(qapp) -> None:  # n
             tray.tr("Show Overlay"),
             tray.tr("Mute"),
             tray.tr("Start Meeting"),
+            tray.tr("Restart Sidecar"),
             tray.tr("Settings"),
             tray.tr("Quit"),
         ]

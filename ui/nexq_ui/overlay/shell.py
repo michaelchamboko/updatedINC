@@ -26,6 +26,7 @@ class OverlayShell(QWidget):
     """
 
     _status_applied = Signal(str)
+    _process_dead_applied = Signal(bool)
 
     def __init__(self) -> None:
         # Deliberately no parent parameter: Qt would then own us under a
@@ -58,7 +59,10 @@ class OverlayShell(QWidget):
         self._drag_origin: QPoint | None = None
         self._link: SidecarLink | None = None
         self._unsubscribe_events: Callable[[], None] | None = None
+        self._process_dead = False
+        self._last_status = ""
         self._status_applied.connect(self._apply_status)
+        self._process_dead_applied.connect(self._apply_process_dead)
 
     @property
     def transcript(self) -> TranscriptView:
@@ -83,6 +87,14 @@ class OverlayShell(QWidget):
     def report_status(self, status: str) -> None:
         """Show a Sidecar connection status; safe from any thread."""
         self._status_applied.emit(status)
+
+    def report_process_exited(self) -> None:
+        """Show a sticky 'Sidecar exited' banner until the Facade is back."""
+        self._process_dead_applied.emit(True)
+
+    def report_process_running(self) -> None:
+        """Clear the exit banner (after a restart); safe from any thread."""
+        self._process_dead_applied.emit(False)
 
     def set_mute(self, side: str, muted: bool) -> None:
         """Mute or unmute one stream (``you``/``them``) and dim its lines.
@@ -160,7 +172,15 @@ class OverlayShell(QWidget):
             self._answer.report_end(end)
 
     def _apply_status(self, status: str) -> None:
-        self._status_label.setText(self._status_text(status))
+        self._last_status = status
+        if self._process_dead:
+            self._status_label.setText(self.tr("Sidecar exited"))
+        else:
+            self._status_label.setText(self._status_text(status))
+
+    def _apply_process_dead(self, dead: bool) -> None:
+        self._process_dead = dead
+        self._apply_status(self._last_status)
 
     def _status_text(self, status: str) -> str:
         if status == STATUS_CONNECTING:

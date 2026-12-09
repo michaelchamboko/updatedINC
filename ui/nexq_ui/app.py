@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from nexq_ui.overlay.link import SidecarLink
     from nexq_ui.overlay.shell import OverlayShell
+    from nexq_ui.sidecar_supervisor import SidecarSupervisor
     from nexq_ui.tray import TrayIcon
 
 
@@ -23,13 +24,19 @@ def _parse_port(args: list[str]) -> int | None:
 
 
 def wire_tray_actions(
-    tray: TrayIcon, *, overlay: OverlayShell, link: SidecarLink | None
+    tray: TrayIcon,
+    *,
+    overlay: OverlayShell,
+    link: SidecarLink | None,
+    supervisor: SidecarSupervisor | None = None,
 ) -> None:
     """Wire the T28 tray hooks: overlay visibility, You mute, and meeting start.
 
-    Settings stays a T30 seam. Quit is wired separately (it needs the app).
+    Restart Sidecar (T29) is wired when a supervisor is present. Settings
+    stays a T30 seam. Quit is wired separately (it needs the app).
     """
     from nexq_ui.tray import (
+        make_restart_sidecar_handler,
         make_start_meeting_handler,
         make_toggle_mute_handler,
         make_toggle_overlay_handler,
@@ -40,13 +47,34 @@ def wire_tray_actions(
         make_toggle_mute_handler(tray=tray, overlay=overlay, link=link)
     )
     tray.set_start_meeting_handler(make_start_meeting_handler(tray=tray, link=link))
+    tray.set_restart_sidecar_handler(
+        make_restart_sidecar_handler(supervisor=supervisor, link=link)
+    )
+
+
+def _wire_supervisor_status(
+    supervisor: SidecarSupervisor, *, overlay: OverlayShell, tray: TrayIcon
+) -> None:
+    """Show Sidecar death in the overlay and the tray tooltip (T29)."""
+    from nexq_ui.sidecar_supervisor import STATUS_EXITED, STATUS_STARTING
+
+    def on_status(status: str) -> None:
+        dead = status == STATUS_EXITED
+        if dead:
+            overlay.report_process_exited()
+        elif status == STATUS_STARTING:
+            overlay.report_process_running()
+        tray.set_sidecar_dead(dead)
+
+    supervisor.on_status(on_status)
 
 
 def main(argv: list[str] | None = None) -> int:
     """Start the UI. Returns a process exit code.
 
     The overlay is created without a parent so it outlives a launcher window
-    (AC 2). Pass `--port N` to connect to a Sidecar on that Facade port.
+    (AC 2). Pass `--port N` to connect to an already-running Sidecar. Without
+    `--port`, the Sidecar is spawned and supervised (T29).
     """
     args = list(sys.argv[1:] if argv is None else argv)
     port = _parse_port(args)
@@ -59,18 +87,38 @@ def main(argv: list[str] | None = None) -> int:
 
     from nexq_ui.overlay.link import SidecarLink
     from nexq_ui.overlay.shell import OverlayShell
-    from nexq_ui.tray import TrayIcon, make_quit_handler, sync_meeting_state
+    from nexq_ui.sidecar_supervisor import SidecarSupervisor, default_sidecar_command
+    from nexq_ui.tray import (
+        TrayIcon,
+        make_quit_handler,
+        sync_meeting_state,
+    )
 
     overlay = OverlayShell()
-    link = SidecarLink(port) if port is not None else None
-    if link is not None:
+    supervisor: SidecarSupervisor | None = None
+    link: SidecarLink | None = None
+    if port is None:
+        command = default_sidecar_command()
+        if command is not None:
+            supervisor = SidecarSupervisor(command)
+            try:
+                port = supervisor.start()
+            except (OSError, RuntimeError, TimeoutError):
+                supervisor = None
+                port = None
+    if port is not None:
+        link = SidecarLink(port)
         overlay.set_link(link)
         link.start()
 
     tray = TrayIcon()
-    wire_tray_actions(tray, overlay=overlay, link=link)
+    wire_tray_actions(tray, overlay=overlay, link=link, supervisor=supervisor)
+    if supervisor is not None:
+        _wire_supervisor_status(supervisor, overlay=overlay, tray=tray)
     tray.set_quit_handler(
-        make_quit_handler(app=app, overlay=overlay, tray=tray, link=link)
+        make_quit_handler(
+            app=app, overlay=overlay, tray=tray, link=link, supervisor=supervisor
+        )
     )
     if link is not None:
         link.on_status(lambda status: sync_meeting_state(tray, link, status))
@@ -80,6 +128,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return app.exec()
     finally:
+        if supervisor is not None:
+            supervisor.stop()
         if link is not None:
             link.close()
         tray.hide()
