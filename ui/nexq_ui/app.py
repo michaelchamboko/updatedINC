@@ -95,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from nexq_ui.overlay.link import SidecarLink
     from nexq_ui.overlay.shell import OverlayShell
-    from nexq_ui.settings import SettingsWindow
+    from nexq_ui.settings import SettingsStore, SettingsWindow
     from nexq_ui.sidecar_supervisor import SidecarSupervisor, default_sidecar_command
     from nexq_ui.tray import (
         TrayIcon,
@@ -104,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     overlay = OverlayShell()
-    settings = SettingsWindow()
+    settings = SettingsWindow(store=SettingsStore())
     supervisor: SidecarSupervisor | None = None
     link: SidecarLink | None = None
     if port is None:

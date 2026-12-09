@@ -1,20 +1,22 @@
-"""T30 settings window shell: STT, providers, and paths placeholders.
+"""Settings window: T30 shell plus T31 local persistence.
 
-Stub only — fields are visible and editable in-session. No persistence (T31).
-Closing the window must leave the Meeting and the overlay alone.
+Fields load from a local store when the window opens. OK validates, saves,
+and closes. Close / window X discard unsaved edits. Closing the window must
+leave the Meeting and the overlay alone.
 """
 
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QLineEdit, QWidget
+from PySide6.QtWidgets import QLabel, QLineEdit, QPushButton, QWidget
 
 from nexq_ui.app import wire_tray_actions
 from nexq_ui.overlay.link import STATUS_CONNECTED, SidecarLink
 from nexq_ui.overlay.shell import OverlayShell
-from nexq_ui.settings import SettingsWindow, make_open_settings_handler
+from nexq_ui.settings import SettingsStore, SettingsWindow, make_open_settings_handler
 from nexq_ui.tray.tray import (
     TrayIcon,
     make_start_meeting_handler,
@@ -101,7 +103,7 @@ def test_settings_ok_and_close_buttons_just_close(qapp) -> None:  # noqa: ANN001
     window = SettingsWindow()
     window.show()
     try:
-        ok = window.findChild(QWidget, "settingsOk")
+        ok = window.findChild(QPushButton, "settingsOk")
         assert ok is not None
         ok.click()
         qapp.processEvents()
@@ -109,7 +111,7 @@ def test_settings_ok_and_close_buttons_just_close(qapp) -> None:  # noqa: ANN001
 
         window.show()
         qapp.processEvents()
-        close = window.findChild(QWidget, "settingsClose")
+        close = window.findChild(QPushButton, "settingsClose")
         assert close is not None
         close.click()
         qapp.processEvents()
@@ -212,3 +214,168 @@ def test_closing_settings_leaves_the_meeting_and_overlay_running(
             overlay.close()
     finally:
         link.close()
+
+
+# --- T31: local persistence, validation, OK saves / Close discards ---
+
+
+def _message(window: SettingsWindow) -> QLabel:
+    found = window.findChild(QLabel, "settingsValidationMessage")
+    assert found is not None, "no inline validation message label"
+    return found
+
+
+def _fill_valid(window: SettingsWindow, *, models_dir: Path) -> None:
+    """Fill the six fields with values that pass validation."""
+    _field(window, "settingsSttModel").setText("whisper-small")
+    _field(window, "settingsSttLanguage").setText("en-US")
+    _field(window, "settingsProvidersName").setText("openai")
+    _field(window, "settingsProvidersApiKey").setText("sk-test")
+    sidecar = models_dir / "nexq-core.exe"
+    if not sidecar.is_file():
+        sidecar.write_bytes(b"")
+    _field(window, "settingsPathsSidecar").setText(str(sidecar))
+    _field(window, "settingsPathsModels").setText(str(models_dir))
+
+
+def test_window_loads_saved_values_when_it_opens(
+    qapp, tmp_path: Path  # noqa: ANN001
+) -> None:
+    store = SettingsStore(path=tmp_path / "settings.json")
+    store.save(
+        {
+            "stt_model": "whisper-small",
+            "stt_language": "en",
+            "providers_name": "openai",
+            "providers_api_key": "sk-saved",
+            "paths_sidecar": "",
+            "paths_models": "",
+        }
+    )
+    window = SettingsWindow(store=store)
+    try:
+        window.show()
+        qapp.processEvents()
+        assert _field(window, "settingsSttModel").text() == "whisper-small"
+        assert _field(window, "settingsSttLanguage").text() == "en"
+        assert _field(window, "settingsProvidersName").text() == "openai"
+        assert _field(window, "settingsProvidersApiKey").text() == "sk-saved"
+        assert _field(window, "settingsPathsSidecar").text() == ""
+        assert _field(window, "settingsPathsModels").text() == ""
+    finally:
+        window.close()
+
+
+def test_ok_saves_and_closes(qapp, tmp_path: Path) -> None:  # noqa: ANN001
+    store = SettingsStore(path=tmp_path / "settings.json")
+    window = SettingsWindow(store=store)
+    window.show()
+    try:
+        _fill_valid(window, models_dir=tmp_path)
+        ok = window.findChild(QPushButton, "settingsOk")
+        assert ok is not None
+        ok.click()
+        qapp.processEvents()
+        assert window.isVisible() is False
+        saved = store.load()
+        assert saved["stt_model"] == "whisper-small"
+        assert saved["providers_api_key"] == "sk-test"
+    finally:
+        window.close()
+
+
+def test_invalid_value_shows_a_message_and_neither_saves_nor_closes(
+    qapp, tmp_path: Path  # noqa: ANN001
+) -> None:
+    store = SettingsStore(path=tmp_path / "settings.json")
+    window = SettingsWindow(store=store)
+    window.show()
+    try:
+        _fill_valid(window, models_dir=tmp_path)
+        _field(window, "settingsPathsModels").setText(str(tmp_path / "missing-dir"))
+        ok = window.findChild(QPushButton, "settingsOk")
+        assert ok is not None
+        ok.click()
+        qapp.processEvents()
+        assert window.isVisible() is True
+        message = _message(window)
+        assert message.isVisible() is True
+        assert message.text()
+        assert "missing-dir" in message.text() or "directory" in message.text().lower()
+        assert store.load() == {}
+    finally:
+        window.close()
+
+
+def test_close_discards_unsaved_edits(qapp, tmp_path: Path) -> None:  # noqa: ANN001
+    store = SettingsStore(path=tmp_path / "settings.json")
+    window = SettingsWindow(store=store)
+    window.show()
+    try:
+        _field(window, "settingsSttModel").setText("never-saved")
+        close = window.findChild(QPushButton, "settingsClose")
+        assert close is not None
+        close.click()
+        qapp.processEvents()
+        assert window.isVisible() is False
+        assert store.load() == {}
+    finally:
+        window.close()
+
+
+def test_edited_values_reload_after_relaunch(
+    qapp, tmp_path: Path  # noqa: ANN001
+) -> None:
+    store_path = tmp_path / "settings.json"
+    first = SettingsWindow(store=SettingsStore(path=store_path))
+    first.show()
+    try:
+        _fill_valid(first, models_dir=tmp_path)
+        ok = first.findChild(QPushButton, "settingsOk")
+        assert ok is not None
+        ok.click()
+        qapp.processEvents()
+    finally:
+        first.close()
+
+    # A new window over the same store is the next launch.
+    second = SettingsWindow(store=SettingsStore(path=store_path))
+    second.show()
+    try:
+        qapp.processEvents()
+        assert _field(second, "settingsSttModel").text() == "whisper-small"
+        assert _field(second, "settingsSttLanguage").text() == "en-US"
+        assert _field(second, "settingsProvidersName").text() == "openai"
+        assert _field(second, "settingsProvidersApiKey").text() == "sk-test"
+        assert _field(second, "settingsPathsModels").text() == str(tmp_path)
+    finally:
+        second.close()
+
+
+def test_open_handler_reloads_saved_values_into_the_fields(
+    qapp, tmp_path: Path  # noqa: ANN001
+) -> None:
+    store = SettingsStore(path=tmp_path / "settings.json")
+    window = SettingsWindow(store=store)
+    open_settings = make_open_settings_handler(settings=window)
+    try:
+        open_settings()
+        qapp.processEvents()
+        _field(window, "settingsSttModel").setText("edited-then-closed")
+        window.close()
+        qapp.processEvents()
+        store.save(
+            {
+                "stt_model": "from-store",
+                "stt_language": "",
+                "providers_name": "",
+                "providers_api_key": "",
+                "paths_sidecar": "",
+                "paths_models": "",
+            }
+        )
+        open_settings()
+        qapp.processEvents()
+        assert _field(window, "settingsSttModel").text() == "from-store"
+    finally:
+        window.close()
