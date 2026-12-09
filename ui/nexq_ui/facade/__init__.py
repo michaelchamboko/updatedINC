@@ -2,6 +2,8 @@
 
 from nexq_ui.facade.client import CLIENT_NAME, FacadeClient
 from nexq_ui.facade.protocol import (
+    AnswerEnd,
+    AnswerToken,
     PROTOCOL,
     SERVER_NAME,
     AudioCaptureStatus,
@@ -18,6 +20,8 @@ from nexq_ui.facade.protocol import (
 )
 
 __all__ = [
+    "AnswerEnd",
+    "AnswerToken",
     "CLIENT_NAME",
     "PROTOCOL",
     "SERVER_NAME",

@@ -189,6 +189,51 @@ class SttConnectionStatus:
         )
 
 
+
+@dataclass(frozen=True)
+class AnswerToken:
+    """Payload of an ``answer_token`` event (T22)."""
+
+    answer_id: str
+    token: str
+    """Text delta to append to the progressive answer."""
+
+    @classmethod
+    def from_value(cls, value: dict[str, Any]) -> AnswerToken:
+        return cls(
+            answer_id=str(value["answer_id"]),
+            token=str(value["token"]),
+        )
+
+
+@dataclass(frozen=True)
+class AnswerEnd:
+    """Payload of an ``answer_end`` event (T22).
+
+    Exactly one per answer session: success (``text`` set), provider failure
+    (``error`` set), or cancellation (``cancelled`` True).
+    """
+
+    answer_id: str
+    cancelled: bool
+    text: str | None
+    """Full answer text on success; None on error or cancel."""
+    error: ErrorBody | None
+    """Provider failure (``code`` / ``message``) when the stream failed."""
+
+    @classmethod
+    def from_value(cls, value: dict[str, Any]) -> AnswerEnd:
+        error = value.get("error")
+        return cls(
+            answer_id=str(value["answer_id"]),
+            cancelled=bool(value["cancelled"]),
+            text=_opt_str(value.get("text")),
+            error=ErrorBody(code=str(error["code"]), message=str(error["message"]))
+            if isinstance(error, dict)
+            else None,
+        )
+
+
 def _opt_str(value: Any) -> str | None:
     return str(value) if value is not None else None
 

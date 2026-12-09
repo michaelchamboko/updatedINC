@@ -32,6 +32,7 @@ ALPHA1_REQUESTS = (
     "facade_request_meeting_status",
     "facade_request_ask",
     "facade_request_set_mute",
+    "facade_request_cancel_answer",
 )
 ALPHA1_RESPONSES = (
     "facade_response_handshake",
@@ -44,6 +45,7 @@ ALPHA1_RESPONSES = (
     "facade_response_set_mute",
     "facade_response_error_unknown_verb",
     "facade_response_error_protocol_mismatch",
+    "facade_response_cancel_answer",
 )
 ALPHA1_EVENTS = (
     "facade_event_listening",

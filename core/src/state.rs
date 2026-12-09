@@ -276,8 +276,14 @@ impl MeetingSession {
 /// Lifecycle of a Facade answer session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnswerStatus {
-    /// Created and the stub has filled `text`. T22 streams tokens + end from here.
-    Ready,
+    /// Created and the provider has filled `text`. T22 streams tokens + end from here.
+    Streaming,
+    /// Streamed to completion: `answer_end` carried the full text.
+    Done,
+    /// Cancelled before the stream finished: `answer_end` had `cancelled: true`.
+    Cancelled,
+    /// Provider failure: `answer_end` carried `error`.
+    Failed,
 }
 
 /// An answer session record: one `ask` → one session. The id is what
@@ -291,13 +297,15 @@ pub struct AnswerSession {
     /// Workspace scope, when the ask named one.
     pub workspace_id: Option<String>,
     pub status: AnswerStatus,
-    /// Answer text from the provider seam (stub in T21).
+    /// Answer text from the provider seam (stub in T21/T22).
     pub text: String,
+    /// Provider failure message when [`AnswerStatus::Failed`].
+    pub error: Option<String>,
 }
 
 impl AnswerSession {
-    /// A ready session with its id, question, scope, and answer text.
-    pub fn ready(
+    /// A streaming session with its id, question, scope, and answer text.
+    pub fn streaming(
         id: impl Into<String>,
         question: impl Into<String>,
         meeting_id: Option<String>,
@@ -309,8 +317,28 @@ impl AnswerSession {
             question: question.into(),
             meeting_id,
             workspace_id,
-            status: AnswerStatus::Ready,
+            status: AnswerStatus::Streaming,
             text: text.into(),
+            error: None,
+        }
+    }
+
+    /// A session whose provider failed before any text was produced.
+    pub fn failed(
+        id: impl Into<String>,
+        question: impl Into<String>,
+        meeting_id: Option<String>,
+        workspace_id: Option<String>,
+        error: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            question: question.into(),
+            meeting_id,
+            workspace_id,
+            status: AnswerStatus::Failed,
+            text: String::new(),
+            error: Some(error.into()),
         }
     }
 }

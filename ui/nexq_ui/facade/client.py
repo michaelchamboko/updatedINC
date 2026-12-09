@@ -122,6 +122,11 @@ class FacadeClient:
             params["workspace_id"] = workspace_id
         return self.request("ask", params)
 
+
+    def cancel_answer(self, answer_id: str) -> Any:
+        """Cancel an in-flight answer; returns {answer_id, cancelled}."""
+        return self.request("cancel_answer", {"answer_id": answer_id})
+
     def request(
         self, verb: str, params: dict[str, Any] | None = None, timeout: float | None = None
     ) -> Any:

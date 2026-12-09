@@ -638,7 +638,7 @@ def test_ask_creates_an_answer_session(fake_sidecar: FakeSidecar) -> None:
         assert session["question"] == "What was agreed?"
         assert session["meeting_id"] == started["meeting_id"]
         assert session["workspace_id"] == "w1"
-        assert session["status"] == "ready"
+        assert session["status"] == "streaming"
         assert "What was agreed?" in session["text"]
 
 
@@ -707,3 +707,104 @@ def test_ask_rejects_unknown_fields(fake_sidecar: FakeSidecar) -> None:
             )
         assert excinfo.value.code == "bad_request"
         assert excinfo.value.message == "unknown field: extra"
+
+
+# --- T22: Streamed answer token events ---
+
+
+def test_stream_answer_sends_tokens_then_end(fake_sidecar: FakeSidecar) -> None:
+    from nexq_ui.facade import AnswerEnd, AnswerToken
+
+    got: queue.Queue[Event] = queue.Queue()
+    with FacadeClient(fake_sidecar.port) as client:
+        client.ping()
+        client.on_event(got.put)
+        result = client.ask("What was agreed?", workspace_id="w1")
+        answer_id = result["answer_id"]
+        assert fake_sidecar.stream_answer(answer_id), "stream_answer finds the session"
+
+        tokens: list[AnswerToken] = []
+        end: AnswerEnd | None = None
+        deadline = time.time() + 2
+        while time.time() < deadline and end is None:
+            try:
+                event = got.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if event.event == "answer_token":
+                tokens.append(AnswerToken.from_value(event.payload))
+            elif event.event == "answer_end":
+                end = AnswerEnd.from_value(event.payload)
+
+        assert end is not None, "answer_end arrives after the tokens"
+        assert tokens, "at least one token before the end"
+        for token in tokens:
+            assert token.answer_id == answer_id
+            assert token.token, "token carries a text delta"
+        joined = " ".join(t.token for t in tokens)
+        assert joined == end.text, "tokens concatenate to the full text"
+        assert end.answer_id == answer_id
+        assert end.cancelled is False
+        assert end.error is None
+
+
+def test_cancel_answer_stops_the_stream(fake_sidecar: FakeSidecar) -> None:
+    from nexq_ui.facade import AnswerEnd
+
+    got: queue.Queue[Event] = queue.Queue()
+    with FacadeClient(fake_sidecar.port) as client:
+        client.ping()
+        client.on_event(got.put)
+        result = client.ask("What was agreed?", workspace_id="w1")
+        answer_id = result["answer_id"]
+        cancel = client.cancel_answer(answer_id)
+        assert cancel == {"answer_id": answer_id, "cancelled": True}
+
+        end: AnswerEnd | None = None
+        deadline = time.time() + 2
+        while time.time() < deadline and end is None:
+            try:
+                event = got.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if event.event == "answer_end":
+                end = AnswerEnd.from_value(event.payload)
+
+        assert end is not None, "cancel closes the stream with answer_end"
+        assert end.cancelled is True
+        assert end.text is None
+        assert end.error is None
+        # No tokens after cancel.
+        assert not fake_sidecar.stream_answer(answer_id), "stream_answer refuses a cancelled session"
+
+
+def test_exactly_one_end_event_per_answer(fake_sidecar: FakeSidecar) -> None:
+    from nexq_ui.facade import AnswerEnd
+
+    got: queue.Queue[Event] = queue.Queue()
+    with FacadeClient(fake_sidecar.port) as client:
+        client.ping()
+        client.on_event(got.put)
+        result = client.ask("Q?", workspace_id="w1")
+        answer_id = result["answer_id"]
+        fake_sidecar.stream_answer(answer_id)
+        assert not fake_sidecar.stream_answer(answer_id), "second stream is a no-op"
+        assert not fake_sidecar.cancel_answer(answer_id), "cancel after end is a no-op"
+
+        ends: list[AnswerEnd] = []
+        deadline = time.time() + 1
+        while time.time() < deadline:
+            try:
+                event = got.get(timeout=0.1)
+            except queue.Empty:
+                break
+            if event.event == "answer_end":
+                ends.append(AnswerEnd.from_value(event.payload))
+        assert len(ends) == 1, "exactly one end event"
+
+
+def test_cancel_answer_unknown_id_fails(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        with pytest.raises(FacadeError) as excinfo:
+            client.cancel_answer("ans-99")
+        assert excinfo.value.code == "answer_not_found"

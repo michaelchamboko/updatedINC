@@ -9,7 +9,7 @@ use crate::audio::per_app::ThemSourceStatus;
 use crate::events::{Emit, EventEmit};
 use crate::stt::provider::TranscriptResult;
 use crate::stt::{emit_segment, TranscriptSegmentPayload};
-use crate::state::{AnswerSession, MeetingSession, MeetingStatus};
+use crate::state::{AnswerSession, AnswerStatus, MeetingSession, MeetingStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
@@ -320,18 +320,25 @@ impl SttStatusMachine {
 }
 
 /// How an answer session gets its text. T23 routes this to real providers;
-/// T21 ships only [`StubAnswerProvider`] so answers work without credentials.
+/// T21/T22 ship only [`StubAnswerProvider`] so answers work without credentials.
 pub trait AnswerProvider {
     /// Answer `question` for a session. `Err` is a structured failure the
-    /// verb turns into `ok:false` — never a dropped request.
+    /// stream turns into `answer_end.error` — never a dropped request.
     fn answer(&self, question: &str) -> Result<String, String>;
 }
 
-/// Deterministic stub: answers without cloud credentials (AC 3).
-pub struct StubAnswerProvider;
+/// Deterministic stub: answers without cloud credentials.
+/// Set `fail_with` to exercise the provider-failure path in tests.
+#[derive(Debug, Clone, Default)]
+pub struct StubAnswerProvider {
+    pub fail_with: Option<String>,
+}
 
 impl AnswerProvider for StubAnswerProvider {
     fn answer(&self, question: &str) -> Result<String, String> {
+        if let Some(message) = &self.fail_with {
+            return Err(message.clone());
+        }
         Ok(format!("Stub answer: {question}"))
     }
 }
@@ -358,6 +365,8 @@ pub struct Facade {
     answers: Vec<AnswerSession>,
     /// Counter for generated answer ids (`ans-1`, `ans-2`, ...).
     answer_counter: u64,
+    /// Provider seam: stub in T22, real providers in T23.
+    answer_provider: StubAnswerProvider,
 }
 
 impl Default for Facade {
@@ -380,6 +389,7 @@ impl Facade {
             segment_counter: 0,
             answers: Vec::new(),
             answer_counter: 0,
+            answer_provider: StubAnswerProvider::default(),
         }
     }
 
@@ -434,6 +444,12 @@ impl Facade {
         &self.answers
     }
 
+    /// Replace the answer provider (tests exercise the failure path).
+    pub fn set_answer_provider(&mut self, provider: StubAnswerProvider) {
+        self.answer_provider = provider;
+    }
+
+
     /// Answer one request line. Returns the response line (no trailing newline),
     /// or `None` for an empty line (skipped, no reply).
     pub fn handle_line(&mut self, line: &str) -> Option<String> {
@@ -475,6 +491,7 @@ impl Facade {
             "meeting_status" => self.meeting_status(id),
             "set_mute" => self.set_mute(id, &params),
             "ask" => self.ask(id, &params),
+            "cancel_answer" => self.cancel_answer_verb(id, &params),
             "" => error_response(id, "bad_request", "missing verb"),
             other => error_response(id, "unknown_verb", &format!("unknown verb: {other}")),
         }
@@ -663,10 +680,12 @@ impl Facade {
     }
 
     /// `ask`: create an answer session for a question in meeting/workspace scope
-    /// and fill it via the provider seam ([`StubAnswerProvider`] in T21).
+    /// and fill it via the provider seam ([`StubAnswerProvider`] in T22).
     /// Matches contracts/fixtures/facade_request_ask.json and
     /// facade_response_ask.json (`question` / `meeting_id` / `workspace_id` /
-    /// `answer_id`). Errors are structured failures, never dropped requests.
+    /// `answer_id`). The provider runs here; tokens + `answer_end` stream from
+    /// [`Facade::stream_answer`]. A provider failure still returns `answer_id`
+    /// — the error closes the stream as `answer_end.error` (T22 AC 2).
     fn ask(&mut self, id: Value, params: &Value) -> Response {
         // Schema is the golden params object: question + meeting/workspace scope.
         const KNOWN: [&str; 3] = ["question", "meeting_id", "workspace_id"];
@@ -713,23 +732,102 @@ impl Facade {
         }
         self.answer_counter += 1;
         let answer_id = format!("ans-{}", self.answer_counter);
-        let provider = StubAnswerProvider;
-        let text = match provider.answer(question) {
-            Ok(text) => text,
-            Err(message) => return error_response(id, "provider_failed", &message),
-        };
-        self.answers.push(AnswerSession::ready(
-            answer_id.clone(),
-            question.to_string(),
-            meeting_id,
-            workspace_id,
-            text,
-        ));
+        let provider = self.answer_provider.clone();
+        match provider.answer(question) {
+            Ok(text) => {
+                self.answers.push(AnswerSession::streaming(
+                    answer_id.clone(),
+                    question.to_string(),
+                    meeting_id,
+                    workspace_id,
+                    text,
+                ));
+            }
+            Err(message) => {
+                self.answers.push(AnswerSession::failed(
+                    answer_id.clone(),
+                    question.to_string(),
+                    meeting_id,
+                    workspace_id,
+                    message,
+                ));
+            }
+        }
         Response {
             id,
             ok: true,
             result: Some(json!({ "answer_id": answer_id })),
             error: None,
+        }
+    }
+
+    /// `cancel_answer`: stop an in-flight answer stream. After cancel no more
+    /// `answer_token` events fire and the stream closes with
+    /// `answer_end.cancelled = true`. Exactly one `answer_end` per session.
+    fn cancel_answer_verb(&mut self, id: Value, params: &Value) -> Response {
+        let Some(answer_id) = params.get("answer_id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+            return error_response(id, "bad_request", "missing answer_id");
+        };
+        if self.cancel_answer(answer_id) {
+            Response {
+                id,
+                ok: true,
+                result: Some(json!({ "answer_id": answer_id, "cancelled": true })),
+                error: None,
+            }
+        } else {
+            error_response(id, "answer_not_found", &format!("answer {answer_id} is not in flight"))
+        }
+    }
+
+    /// Cancel an in-flight answer session. Emits `answer_end` with
+    /// `cancelled: true` and stops further tokens. Returns false when the
+    /// session is unknown or already ended.
+    pub fn cancel_answer(&mut self, answer_id: &str) -> bool {
+        let Some(session) = self.answers.iter_mut().find(|a| a.id == answer_id) else {
+            return false;
+        };
+        if session.status != AnswerStatus::Streaming {
+            return false;
+        }
+        session.status = AnswerStatus::Cancelled;
+        emit_answer_end(
+            &self.events,
+            answer_id,
+            true,
+            None,
+            None,
+        );
+        true
+    }
+
+    /// Stream one answer session's text as `answer_token` chunks, then close
+    /// with `answer_end` (full text, provider error, or already-cancelled).
+    /// This is the T22 seam: T23 routes real providers through the same events.
+    /// Returns false when the session is unknown or already ended.
+    pub fn stream_answer(&mut self, answer_id: &str) -> bool {
+        let Some(session) = self.answers.iter_mut().find(|a| a.id == answer_id) else {
+            return false;
+        };
+        match session.status {
+            AnswerStatus::Streaming => {
+                let id = session.id.clone();
+                let text = session.text.clone();
+                session.status = AnswerStatus::Done;
+                for token in chunk_answer_text(&text) {
+                    emit_answer_token(&self.events, &id, &token);
+                }
+                emit_answer_end(&self.events, &id, false, Some(text.as_str()), None);
+                true
+            }
+            AnswerStatus::Failed => {
+                let id = session.id.clone();
+                let error = session.error.clone().unwrap_or_default();
+                session.status = AnswerStatus::Done;
+                emit_answer_end(&self.events, &id, false, None, Some(error.as_str()));
+                true
+            }
+            AnswerStatus::Done | AnswerStatus::Cancelled => false,
         }
     }
 
@@ -795,6 +893,52 @@ impl Facade {
 /// RFC3339 timestamp with whole seconds and `+00:00` (matches the wire goldens).
 fn now_rfc3339() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+}
+
+/// Emit one `answer_token` event (golden facade_event_answer_token.json).
+fn emit_answer_token(bus: &dyn EventEmit, answer_id: &str, token: &str) {
+    bus.emit_value(
+        "answer_token",
+        json!({ "answer_id": answer_id, "token": token }),
+    );
+}
+
+/// Emit one `answer_end` event (golden facade_event_answer_end.json /
+/// facade_event_answer_end_error.json). Exactly one per answer session.
+fn emit_answer_end(
+    bus: &dyn EventEmit,
+    answer_id: &str,
+    cancelled: bool,
+    text: Option<&str>,
+    error: Option<&str>,
+) {
+    let error_body = error.map(|message| json!({ "code": "provider_failed", "message": message }));
+    bus.emit_value(
+        "answer_end",
+        json!({
+            "answer_id": answer_id,
+            "cancelled": cancelled,
+            "error": error_body,
+            "text": text,
+        }),
+    );
+}
+
+/// Split answer text into word-sized token chunks (T22 streams these).
+/// Two-word chunks match the golden "The budget"-style token shape.
+fn chunk_answer_text(text: &str) -> Vec<String> {
+    let words: Vec<&str> = text.split(' ').collect();
+    let mut chunks = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let end = (i + 2).min(words.len());
+        let chunk = words[i..end].join(" ");
+        if !chunk.is_empty() {
+            chunks.push(chunk);
+        }
+        i = end;
+    }
+    chunks
 }
 
 fn error_response(id: Value, code: &str, message: &str) -> Response {
@@ -1299,6 +1443,7 @@ mod tests {
         "facade_request_meeting_status",
         "facade_request_ask",
         "facade_request_set_mute",
+        "facade_request_cancel_answer",
     ];
 
     const RESPONSE_GOLDENS: &[&str] = &[
@@ -1312,6 +1457,7 @@ mod tests {
         "facade_response_set_mute",
         "facade_response_error_unknown_verb",
         "facade_response_error_protocol_mismatch",
+        "facade_response_cancel_answer",
     ];
 
     const EVENT_GOLDENS: &[&str] = &[
@@ -2295,7 +2441,7 @@ mod tests {
         assert_eq!(session.question, "What was agreed?");
         assert_eq!(session.meeting_id.as_deref(), Some(meeting_id.as_str()));
         assert_eq!(session.workspace_id.as_deref(), Some("w1"));
-        assert_eq!(session.status, crate::state::AnswerStatus::Ready);
+        assert_eq!(session.status, crate::state::AnswerStatus::Streaming);
     }
 
     #[test]
@@ -2430,6 +2576,187 @@ mod tests {
             facade.stt().state(),
             (SttState::Disconnected, SttState::Disconnected)
         );
+    }
+
+
+    // --- T22: Streamed answer token events ---
+
+    #[test]
+    fn stream_answer_emits_tokens_with_id_and_delta() {
+        let mut facade = Facade::new();
+        facade
+            .handle_line(r#"{"id":"a1","verb":"ask","params":{"question":"What was agreed?","workspace_id":"w1"}}"#)
+            .unwrap();
+        facade.take_events(); // discard ask-side events if any
+        assert!(facade.stream_answer("ans-1"), "stream_answer finds the session");
+        let events = facade.take_events();
+        let tokens: Vec<_> = events.iter().filter(|e| e.event == "answer_token").collect();
+        assert!(!tokens.is_empty(), "at least one token");
+        for token in &tokens {
+            assert_eq!(token.payload["answer_id"], "ans-1", "token carries the answer session id");
+            assert!(!token.payload["token"].as_str().unwrap().is_empty(), "token has a text delta");
+        }
+        // Tokens concatenate to the full text (with spaces between chunks).
+        let full: String = tokens
+            .iter()
+            .map(|e| e.payload["token"].as_str().unwrap())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let session = facade.answers().last().unwrap();
+        assert_eq!(full, session.text, "tokens concatenate to the full answer text");
+    }
+
+    #[test]
+    fn stream_answer_closes_with_full_text() {
+        let mut facade = Facade::new();
+        facade
+            .handle_line(r#"{"id":"a1","verb":"ask","params":{"question":"What was agreed?","workspace_id":"w1"}}"#)
+            .unwrap();
+        facade.take_events();
+        facade.stream_answer("ans-1");
+        let events = facade.take_events();
+        let ends: Vec<_> = events.iter().filter(|e| e.event == "answer_end").collect();
+        assert_eq!(ends.len(), 1, "exactly one end event");
+        let end = ends[0];
+        assert_eq!(end.payload["answer_id"], "ans-1");
+        assert_eq!(end.payload["cancelled"], false);
+        assert!(end.payload["error"].is_null(), "no error on success");
+        let session = facade.answers().last().unwrap();
+        assert_eq!(end.payload["text"], session.text.as_str(), "end carries the full text");
+    }
+
+    #[test]
+    fn stream_answer_emits_error_end_on_provider_failure() {
+        let mut facade = Facade::new();
+        facade.set_answer_provider(StubAnswerProvider {
+            fail_with: Some("stub provider is not configured".into()),
+        });
+        facade
+            .handle_line(r#"{"id":"a1","verb":"ask","params":{"question":"What was agreed?","workspace_id":"w1"}}"#)
+            .unwrap();
+        facade.take_events();
+        assert!(facade.stream_answer("ans-1"), "failed session still streams an end");
+        let events = facade.take_events();
+        let ends: Vec<_> = events.iter().filter(|e| e.event == "answer_end").collect();
+        assert_eq!(ends.len(), 1, "exactly one end event");
+        let end = ends[0];
+        assert_eq!(end.payload["answer_id"], "ans-1");
+        assert_eq!(end.payload["cancelled"], false);
+        assert!(end.payload["text"].is_null(), "no text on error");
+        assert_eq!(end.payload["error"]["code"], "provider_failed");
+        assert_eq!(end.payload["error"]["message"], "stub provider is not configured");
+    }
+
+    #[test]
+    fn cancel_answer_stops_the_stream() {
+        let mut facade = Facade::new();
+        facade
+            .handle_line(r#"{"id":"a1","verb":"ask","params":{"question":"What was agreed?","workspace_id":"w1"}}"#)
+            .unwrap();
+        facade.take_events();
+        let out = facade
+            .handle_line(r#"{"id":"c1","verb":"cancel_answer","params":{"answer_id":"ans-1"}}"#)
+            .unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["result"]["cancelled"], true);
+        let events = facade.take_events();
+        let tokens: Vec<_> = events.iter().filter(|e| e.event == "answer_token").collect();
+        assert!(tokens.is_empty(), "no tokens after cancel");
+        let ends: Vec<_> = events.iter().filter(|e| e.event == "answer_end").collect();
+        assert_eq!(ends.len(), 1, "exactly one end event");
+        assert_eq!(ends[0].payload["cancelled"], true);
+        assert!(ends[0].payload["text"].is_null());
+        assert!(ends[0].payload["error"].is_null());
+        // stream_answer after cancel emits nothing more.
+        assert!(!facade.stream_answer("ans-1"), "stream_answer refuses a cancelled session");
+        assert!(facade.take_events().is_empty(), "no events after a cancelled stream");
+    }
+
+    #[test]
+    fn exactly_one_end_event_per_session() {
+        let mut facade = Facade::new();
+        facade
+            .handle_line(r#"{"id":"a1","verb":"ask","params":{"question":"Q?","workspace_id":"w1"}}"#)
+            .unwrap();
+        facade.take_events();
+        assert!(facade.stream_answer("ans-1"));
+        assert!(!facade.stream_answer("ans-1"), "second stream_answer is a no-op");
+        assert!(!facade.cancel_answer("ans-1"), "cancel after end is a no-op");
+        let events = facade.take_events();
+        let ends: Vec<_> = events.iter().filter(|e| e.event == "answer_end").collect();
+        assert_eq!(ends.len(), 1, "exactly one end event despite repeat calls");
+    }
+
+    #[test]
+    fn cancel_answer_unknown_id_is_an_error() {
+        let mut facade = Facade::new();
+        let out = facade
+            .handle_line(r#"{"id":"c1","verb":"cancel_answer","params":{"answer_id":"ans-99"}}"#)
+            .unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "answer_not_found");
+    }
+
+    #[test]
+    fn answer_token_matches_the_golden() {
+        let golden = crate::contract::read("facade_event_answer_token");
+        let facade = Facade::new();
+        let events = facade.events.clone();
+        emit_answer_token(&events, "ans-1", "The budget");
+        let events = facade.take_events();
+        assert_eq!(events.len(), 1);
+        let emitted = serde_json::to_value(&events[0]).unwrap();
+        assert_eq!(
+            emitted, golden,
+            "emit-exact against facade_event_answer_token.json"
+        );
+    }
+
+    #[test]
+    fn answer_end_matches_the_golden() {
+        let golden = crate::contract::read("facade_event_answer_end");
+        let facade = Facade::new();
+        let events = facade.events.clone();
+        emit_answer_end(&events, "ans-1", false, Some("It was agreed to cap the budget."), None);
+        let events = facade.take_events();
+        assert_eq!(events.len(), 1);
+        let emitted = serde_json::to_value(&events[0]).unwrap();
+        assert_eq!(
+            emitted, golden,
+            "emit-exact against facade_event_answer_end.json"
+        );
+    }
+
+    #[test]
+    fn answer_end_error_matches_the_golden() {
+        let golden = crate::contract::read("facade_event_answer_end_error");
+        let facade = Facade::new();
+        let events = facade.events.clone();
+        emit_answer_end(&events, "ans-1", false, None, Some("stub provider is not configured"));
+        let events = facade.take_events();
+        assert_eq!(events.len(), 1);
+        let emitted = serde_json::to_value(&events[0]).unwrap();
+        assert_eq!(
+            emitted, golden,
+            "emit-exact against facade_event_answer_end_error.json"
+        );
+    }
+
+    #[test]
+    fn cancel_answer_response_matches_the_golden() {
+        let golden = crate::contract::read("facade_response_cancel_answer");
+        let mut facade = Facade::new();
+        facade
+            .handle_line(r#"{"id":"a1","verb":"ask","params":{"question":"Q?","workspace_id":"w1"}}"#)
+            .unwrap();
+        facade.take_events();
+        let req = crate::contract::read("facade_request_cancel_answer");
+        let out = facade
+            .handle_line(&serde_json::to_string(&req).unwrap())
+            .expect("cancel_answer answers");
+        assert_eq!(parse(&out), golden, "cancel_answer response drifted from golden");
     }
 
 }

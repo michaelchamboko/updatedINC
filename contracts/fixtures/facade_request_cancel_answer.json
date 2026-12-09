@@ -1,0 +1,7 @@
+{
+  "id": "c1",
+  "verb": "cancel_answer",
+  "params": {
+    "answer_id": "ans-1"
+  }
+}

@@ -167,6 +167,69 @@ class FakeSidecar:
         )
         return True
 
+
+    def stream_answer(self, answer_id: str) -> bool:
+        """Stream one answer session's text as tokens then ``answer_end``.
+
+        Mirrors core/src/facade.rs::stream_answer (T22 seam). Returns False
+        when the session is unknown or already ended.
+        """
+        session = self._find_answer(answer_id)
+        if session is None:
+            return False
+        if session["status"] != "streaming":
+            return False
+        session["status"] = "done"
+        text = session["text"]
+        for token in self._chunk_text(text):
+            self.emit("answer_token", {"answer_id": answer_id, "token": token})
+        self.emit(
+            "answer_end",
+            {
+                "answer_id": answer_id,
+                "cancelled": False,
+                "error": None,
+                "text": text,
+            },
+        )
+        return True
+
+    def cancel_answer(self, answer_id: str) -> bool:
+        """Cancel an in-flight answer: no more tokens, end with cancelled=True."""
+        session = self._find_answer(answer_id)
+        if session is None or session["status"] != "streaming":
+            return False
+        session["status"] = "cancelled"
+        self.emit(
+            "answer_end",
+            {
+                "answer_id": answer_id,
+                "cancelled": True,
+                "error": None,
+                "text": None,
+            },
+        )
+        return True
+
+    def _find_answer(self, answer_id: str) -> dict[str, Any] | None:
+        for a in self._answers:
+            if a["id"] == answer_id:
+                return a
+        return None
+
+    @staticmethod
+    def _chunk_text(text: str) -> list[str]:
+        words = text.split(" ")
+        chunks = []
+        i = 0
+        while i < len(words):
+            end = min(i + 2, len(words))
+            chunk = " ".join(words[i:end])
+            if chunk:
+                chunks.append(chunk)
+            i = end
+        return chunks
+
     def emit(self, event: str, payload: Any = None) -> None:
         """Push one typed event to every connected client."""
         line = (Event(event=event, payload=payload).to_line() + "\n").encode()
@@ -252,6 +315,8 @@ class FakeSidecar:
             return self._set_mute(id_, params)
         if verb == "ask":
             return self._ask(id_, params)
+        if verb == "cancel_answer":
+            return self._cancel_answer(id_, params)
         if verb == "":
             return _fail(id_, "bad_request", "missing verb").to_line()
         handler = self._handlers.get(verb)
@@ -418,17 +483,33 @@ class FakeSidecar:
         self._answer_counter += 1
         answer_id = f"ans-{self._answer_counter}"
         # Stub provider: deterministic, no cloud credentials (T23 routes real ones).
+        text = f"Stub answer: {question}"
         self._answers.append(
             {
                 "id": answer_id,
                 "question": question,
                 "meeting_id": meeting_id,
                 "workspace_id": workspace_id,
-                "status": "ready",
-                "text": f"Stub answer: {question}",
+                "status": "streaming",
+                "text": text,
+                "error": None,
             }
         )
         return Response(id=id_, ok=True, result={"answer_id": answer_id}).to_line()
+
+
+    def _cancel_answer(self, id_: Any, params: dict[str, Any]) -> str:
+        """Cancel an in-flight answer; mirrors core/src/facade.rs::cancel_answer_verb."""
+        answer_id = params.get("answer_id")
+        if not isinstance(answer_id, str) or not answer_id:
+            return _fail(id_, "bad_request", "missing answer_id").to_line()
+        if self.cancel_answer(answer_id):
+            return Response(
+                id=id_, ok=True, result={"answer_id": answer_id, "cancelled": True}
+            ).to_line()
+        return _fail(
+            id_, "answer_not_found", f"answer {answer_id} is not in flight"
+        ).to_line()
 
     def _handshake(self, id_: Any, params: dict[str, Any]) -> str:
         asked = params.get("protocol")
