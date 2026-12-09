@@ -319,27 +319,106 @@ impl SttStatusMachine {
     }
 }
 
-/// How an answer session gets its text. T23 routes this to real providers;
-/// T21/T22 ship only [`StubAnswerProvider`] so answers work without credentials.
-pub trait AnswerProvider {
-    /// Answer `question` for a session. `Err` is a structured failure the
-    /// stream turns into `answer_end.error` — never a dropped request.
-    fn answer(&self, question: &str) -> Result<String, String>;
+/// The request shape every answer provider receives. Built once in `ask` from
+/// the validated params and passed unchanged to whichever provider the routing
+/// point selects — the stub and a configured model see identical fields via the
+/// same construction path (T23 AC 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnswerRequest {
+    pub question: String,
+    pub meeting_id: Option<String>,
+    pub workspace_id: Option<String>,
 }
 
-/// Deterministic stub: answers without cloud credentials.
-/// Set `fail_with` to exercise the provider-failure path in tests.
+impl AnswerRequest {
+    pub fn new(
+        question: impl Into<String>,
+        meeting_id: Option<String>,
+        workspace_id: Option<String>,
+    ) -> Self {
+        Self {
+            question: question.into(),
+            meeting_id,
+            workspace_id,
+        }
+    }
+}
+
+/// How an answer session gets its text: the provider routing point (T23).
+/// `ask` builds one [`AnswerRequest`] and the selected provider answers it.
+/// `Err` is a structured failure the stream turns into `answer_end.error`
+/// — never a dropped request.
+pub trait AnswerProvider: std::fmt::Debug + Send + Sync {
+    fn answer(&self, request: &AnswerRequest) -> Result<String, String>;
+}
+
+/// Deterministic stub: answers without cloud credentials or network. Selected
+/// by default when no provider is configured (T23 AC 1). Set `fail_with` to
+/// exercise the provider-failure path in tests.
 #[derive(Debug, Clone, Default)]
 pub struct StubAnswerProvider {
     pub fail_with: Option<String>,
 }
 
 impl AnswerProvider for StubAnswerProvider {
-    fn answer(&self, question: &str) -> Result<String, String> {
+    fn answer(&self, request: &AnswerRequest) -> Result<String, String> {
         if let Some(message) = &self.fail_with {
             return Err(message.clone());
         }
-        Ok(format!("Stub answer: {question}"))
+        Ok(format!("Stub answer: {}", request.question))
+    }
+}
+
+/// The model call behind a configured provider: takes the [`AnswerRequest`],
+/// returns the answer or a structured failure.
+pub type AnswerModelCall = Box<dyn Fn(&AnswerRequest) -> Result<String, String> + Send + Sync>;
+
+/// The configured-model path (T23 AC 2): routes an [`AnswerRequest`] to the
+/// configured model's call. `respond` is that call — production wires the real
+/// `crate::llm` provider bridge here; tests inject a fake so the request shape
+/// can be proven identical to the stub's without credentials or network.
+pub struct ConfiguredAnswerProvider {
+    /// The configured model id (informational).
+    pub model: String,
+    /// The model call. Receives the exact [`AnswerRequest`] the stub would.
+    pub respond: AnswerModelCall,
+}
+
+impl ConfiguredAnswerProvider {
+    pub fn new(
+        model: impl Into<String>,
+        respond: impl Fn(&AnswerRequest) -> Result<String, String> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            model: model.into(),
+            respond: Box::new(respond),
+        }
+    }
+}
+
+impl std::fmt::Debug for ConfiguredAnswerProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConfiguredAnswerProvider")
+            .field("model", &self.model)
+            .finish()
+    }
+}
+
+impl AnswerProvider for ConfiguredAnswerProvider {
+    fn answer(&self, request: &AnswerRequest) -> Result<String, String> {
+        (self.respond)(request)
+    }
+}
+
+/// The provider routing point (T23). No configured model →
+/// [`StubAnswerProvider`] (tests answer with no network). A configured model →
+/// its [`ConfiguredAnswerProvider`]. Both receive the same [`AnswerRequest`].
+pub fn select_answer_provider(
+    configured: Option<ConfiguredAnswerProvider>,
+) -> Arc<dyn AnswerProvider> {
+    match configured {
+        Some(provider) => Arc::new(provider),
+        None => Arc::new(StubAnswerProvider::default()),
     }
 }
 
@@ -365,8 +444,9 @@ pub struct Facade {
     answers: Vec<AnswerSession>,
     /// Counter for generated answer ids (`ans-1`, `ans-2`, ...).
     answer_counter: u64,
-    /// Provider seam: stub in T22, real providers in T23.
-    answer_provider: StubAnswerProvider,
+    /// Provider seam: the selected [`AnswerProvider`] — stub by default, a
+    /// configured model through the same request shape (T23 routing).
+    answer_provider: Arc<dyn AnswerProvider>,
 }
 
 impl Default for Facade {
@@ -389,7 +469,7 @@ impl Facade {
             segment_counter: 0,
             answers: Vec::new(),
             answer_counter: 0,
-            answer_provider: StubAnswerProvider::default(),
+            answer_provider: select_answer_provider(None),
         }
     }
 
@@ -444,9 +524,10 @@ impl Facade {
         &self.answers
     }
 
-    /// Replace the answer provider (tests exercise the failure path).
-    pub fn set_answer_provider(&mut self, provider: StubAnswerProvider) {
-        self.answer_provider = provider;
+    /// Replace the answer provider (the explicit test seam). Tests inject a
+    /// failing stub or a configured provider double here.
+    pub fn set_answer_provider(&mut self, provider: impl AnswerProvider + 'static) {
+        self.answer_provider = Arc::new(provider);
     }
 
     /// Answer one request line. Returns the response line (no trailing newline),
@@ -679,12 +760,13 @@ impl Facade {
     }
 
     /// `ask`: create an answer session for a question in meeting/workspace scope
-    /// and fill it via the provider seam ([`StubAnswerProvider`] in T22).
+    /// and fill it via the provider seam ([`AnswerProvider`], stub by default).
     /// Matches contracts/fixtures/facade_request_ask.json and
     /// facade_response_ask.json (`question` / `meeting_id` / `workspace_id` /
-    /// `answer_id`). The provider runs here; tokens + `answer_end` stream from
-    /// [`Facade::stream_answer`]. A provider failure still returns `answer_id`
-    /// — the error closes the stream as `answer_end.error` (T22 AC 2).
+    /// `answer_id`). The provider runs here on one [`AnswerRequest`] (T23 AC 2);
+    /// tokens + `answer_end` stream from [`Facade::stream_answer`]. A provider
+    /// failure still returns `answer_id` — the error closes the stream as
+    /// `answer_end.error` (T22 AC 2 / T23 AC 3).
     fn ask(&mut self, id: Value, params: &Value) -> Response {
         // Schema is the golden params object: question + meeting/workspace scope.
         const KNOWN: [&str; 3] = ["question", "meeting_id", "workspace_id"];
@@ -731,8 +813,11 @@ impl Facade {
         }
         self.answer_counter += 1;
         let answer_id = format!("ans-{}", self.answer_counter);
-        let provider = self.answer_provider.clone();
-        match provider.answer(question) {
+        // One request shape, built here and handed to the selected provider —
+        // stub and configured see identical fields (T23 AC 2).
+        let request = AnswerRequest::new(question, meeting_id.clone(), workspace_id.clone());
+        let provider = Arc::clone(&self.answer_provider);
+        match provider.answer(&request) {
             Ok(text) => {
                 self.answers.push(AnswerSession::streaming(
                     answer_id.clone(),
@@ -2755,6 +2840,126 @@ mod tests {
             .handle_line(&serde_json::to_string(&req).unwrap())
             .expect("cancel_answer answers");
         assert_eq!(parse(&out), golden, "cancel_answer response drifted from golden");
+    }
+
+    // --- T23: Provider routing and stub provider ---
+
+    #[test]
+    fn stub_provider_is_selected_by_default_without_network() {
+        // No provider configured → the routing point selects the stub. Answers
+        // work with no credentials and no network (the stub is deterministic).
+        let routed = select_answer_provider(None);
+        let req = AnswerRequest::new("Hi?", None, Some("w1".into()));
+        assert_eq!(routed.answer(&req).unwrap(), "Stub answer: Hi?");
+
+        let mut facade = Facade::new();
+        let out = facade
+            .handle_line(r#"{"id":"a1","verb":"ask","params":{"question":"What was agreed?","workspace_id":"w1"}}"#)
+            .unwrap();
+        assert_eq!(parse(&out)["ok"], true);
+        let session = facade.answers().last().unwrap();
+        assert_eq!(session.text, "Stub answer: What was agreed?");
+    }
+
+    #[test]
+    fn select_answer_provider_routes_to_the_configured_model() {
+        let provider = select_answer_provider(Some(ConfiguredAnswerProvider::new(
+            "model-x",
+            |req| Ok(format!("model:{}", req.question)),
+        )));
+        let req = AnswerRequest::new("What was agreed?", None, Some("w1".into()));
+        assert_eq!(provider.answer(&req).unwrap(), "model:What was agreed?");
+    }
+
+    #[test]
+    fn configured_provider_receives_the_same_request_shape_as_the_stub() {
+        // The configured path (a fake-injected stand-in for the real model call
+        // — no credentials/network) captures the exact AnswerRequest it gets.
+        let seen: Arc<Mutex<Option<AnswerRequest>>> = Arc::new(Mutex::new(None));
+        let slot = Arc::clone(&seen);
+        let mut via_configured = Facade::new();
+        via_configured.set_answer_provider(ConfiguredAnswerProvider::new("model-x", move |req| {
+            *slot.lock().unwrap() = Some(req.clone());
+            Ok(format!("model:{}", req.question))
+        }));
+        via_configured
+            .handle_line(r#"{"id":"a1","verb":"ask","params":{"question":"What was agreed?","workspace_id":"w1"}}"#)
+            .unwrap();
+        let got = seen
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("configured provider received a request");
+
+        // The stub path (default) records the same fields through the same
+        // construction in `ask`.
+        let mut via_stub = Facade::new();
+        via_stub
+            .handle_line(r#"{"id":"a1","verb":"ask","params":{"question":"What was agreed?","workspace_id":"w1"}}"#)
+            .unwrap();
+        let session = via_stub.answers().last().unwrap();
+
+        assert_eq!(got.question, session.question, "same question");
+        assert_eq!(got.meeting_id, session.meeting_id, "same meeting scope");
+        assert_eq!(got.workspace_id, session.workspace_id, "same workspace scope");
+        // The shape is the golden ask params: question + scope.
+        assert_eq!(got, AnswerRequest::new("What was agreed?", None, Some("w1".into())));
+    }
+
+    #[test]
+    fn configured_request_carries_the_full_scope_shape() {
+        let seen: Arc<Mutex<Option<AnswerRequest>>> = Arc::new(Mutex::new(None));
+        let slot = Arc::clone(&seen);
+        let mut facade = facade_with_meeting();
+        let meeting_id = facade.meeting().unwrap().id.clone();
+        facade.set_answer_provider(ConfiguredAnswerProvider::new("model-x", move |req| {
+            *slot.lock().unwrap() = Some(req.clone());
+            Ok("ok".into())
+        }));
+        let req = json!({
+            "id": "a1",
+            "verb": "ask",
+            "params": {
+                "question": "What was agreed?",
+                "meeting_id": meeting_id,
+                "workspace_id": "w1",
+            },
+        });
+        facade.handle_line(&req.to_string()).unwrap();
+        let got = seen
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("configured provider received a request");
+        // Matches the golden facade_request_ask params shape: question + both scopes.
+        assert_eq!(
+            got,
+            AnswerRequest::new("What was agreed?", Some(meeting_id), Some("w1".into()))
+        );
+    }
+
+    #[test]
+    fn configured_provider_failure_maps_to_an_error_end_event() {
+        let mut facade = Facade::new();
+        facade.set_answer_provider(ConfiguredAnswerProvider::new("model-x", |req| {
+            Err(format!("model unavailable for {}", req.question))
+        }));
+        facade
+            .handle_line(r#"{"id":"a1","verb":"ask","params":{"question":"What was agreed?","workspace_id":"w1"}}"#)
+            .unwrap();
+        facade.take_events();
+        assert!(facade.stream_answer("ans-1"), "failed session still streams an end");
+        let events = facade.take_events();
+        let ends: Vec<_> = events.iter().filter(|e| e.event == "answer_end").collect();
+        assert_eq!(ends.len(), 1, "exactly one end event");
+        let end = ends[0];
+        assert_eq!(end.payload["answer_id"], "ans-1");
+        assert!(end.payload["text"].is_null(), "no text on error");
+        assert_eq!(end.payload["error"]["code"], "provider_failed");
+        assert_eq!(
+            end.payload["error"]["message"],
+            "model unavailable for What was agreed?"
+        );
     }
 
 }
