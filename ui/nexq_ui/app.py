@@ -33,18 +33,29 @@ def main(argv: list[str] | None = None) -> int:
 
     from nexq_ui.overlay.link import SidecarLink
     from nexq_ui.overlay.shell import OverlayShell
+    from nexq_ui.tray import TrayIcon, make_quit_handler, sync_meeting_state
 
     overlay = OverlayShell()
     link = SidecarLink(port) if port is not None else None
     if link is not None:
         overlay.set_link(link)
         link.start()
+
+    tray = TrayIcon()
+    tray.set_quit_handler(
+        make_quit_handler(app=app, overlay=overlay, tray=tray, link=link)
+    )
+    if link is not None:
+        link.on_status(lambda status: sync_meeting_state(tray, link, status))
+        sync_meeting_state(tray, link, link.status)
+    tray.show()
     overlay.show()
     try:
         return app.exec()
     finally:
         if link is not None:
             link.close()
+        tray.hide()
 
 
 if __name__ == "__main__":
