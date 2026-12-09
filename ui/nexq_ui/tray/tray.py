@@ -3,7 +3,8 @@
 Python owns the tray (no Tauri tray returns). Menu items for overlay, mute,
 start meeting, and settings call optional hooks. Quit (T27) tears down the UI
 and the SidecarLink; the overlay, mute, and meeting hooks (T28) come from the
-handler factories below and are wired in app.py. Settings stays a T30 seam.
+handler factories below and are wired in app.py. Settings (T30) opens the
+stub settings window via a factory in nexq_ui.settings.
 Restart Sidecar (T29) respawns a supervised Sidecar and re-handshakes.
 """
 
@@ -118,6 +119,10 @@ class TrayIcon(QObject):
     def set_restart_sidecar_handler(self, handler: Callable[[], None]) -> None:
         """Replace the restart-sidecar hook (used by app wiring and tests)."""
         self._on_restart_sidecar = handler
+
+    def set_open_settings_handler(self, handler: Callable[[], None]) -> None:
+        """Replace the open-settings hook (used by app wiring and tests)."""
+        self._on_open_settings = handler
 
     def show(self) -> None:
         """Show the tray icon."""

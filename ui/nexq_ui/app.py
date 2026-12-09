@@ -6,6 +6,8 @@ import sys
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from PySide6.QtWidgets import QWidget
+
     from nexq_ui.overlay.link import SidecarLink
     from nexq_ui.overlay.shell import OverlayShell
     from nexq_ui.sidecar_supervisor import SidecarSupervisor
@@ -28,14 +30,17 @@ def wire_tray_actions(
     *,
     overlay: OverlayShell,
     link: SidecarLink | None,
+    settings: QWidget | None = None,
     supervisor: SidecarSupervisor | None = None,
 ) -> None:
     """Wire the tray hooks: overlay visibility, You mute, meeting start (T28),
-    and restart Sidecar (T29).
+    open settings (T30), and restart Sidecar (T29).
 
-    Restart Sidecar is wired when a supervisor is present. Settings
-    stays a T30 seam. Quit is wired separately (it needs the app).
+    Restart Sidecar is wired when a supervisor is present. Settings is wired
+    when a settings window is present. Quit is wired separately (it needs the
+    app).
     """
+    from nexq_ui.settings import make_open_settings_handler
     from nexq_ui.tray import (
         make_restart_sidecar_handler,
         make_start_meeting_handler,
@@ -51,6 +56,8 @@ def wire_tray_actions(
     tray.set_restart_sidecar_handler(
         make_restart_sidecar_handler(supervisor=supervisor, link=link)
     )
+    if settings is not None:
+        tray.set_open_settings_handler(make_open_settings_handler(settings=settings))
 
 
 def _wire_supervisor_status(
@@ -88,6 +95,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from nexq_ui.overlay.link import SidecarLink
     from nexq_ui.overlay.shell import OverlayShell
+    from nexq_ui.settings import SettingsWindow
     from nexq_ui.sidecar_supervisor import SidecarSupervisor, default_sidecar_command
     from nexq_ui.tray import (
         TrayIcon,
@@ -96,6 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     overlay = OverlayShell()
+    settings = SettingsWindow()
     supervisor: SidecarSupervisor | None = None
     link: SidecarLink | None = None
     if port is None:
@@ -113,7 +122,9 @@ def main(argv: list[str] | None = None) -> int:
         link.start()
 
     tray = TrayIcon()
-    wire_tray_actions(tray, overlay=overlay, link=link, supervisor=supervisor)
+    wire_tray_actions(
+        tray, overlay=overlay, link=link, settings=settings, supervisor=supervisor
+    )
     if supervisor is not None:
         _wire_supervisor_status(supervisor, overlay=overlay, tray=tray)
     tray.set_quit_handler(
@@ -133,6 +144,7 @@ def main(argv: list[str] | None = None) -> int:
             supervisor.stop()
         if link is not None:
             link.close()
+        settings.close()
         tray.hide()
 
 
