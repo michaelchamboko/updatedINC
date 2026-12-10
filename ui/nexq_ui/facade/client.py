@@ -131,6 +131,37 @@ class FacadeClient:
         """Delete a workspace explicitly; returns {"deleted": <meeting count>}."""
         return self.request("delete_workspace", {"id": workspace_id, "mode": mode})
 
+    def list_library(self) -> Any:
+        """List the library: documents, folders, servers and the workspaces using them."""
+        return self.request("list_library")
+
+    def add_workspace_item(
+        self, workspace_id: str, kind: str, ref_id: str, label: str | None = None
+    ) -> Any:
+        """File a saved folder or server in a workspace (library root).
+
+        The item must already be in the saved sources, else ``FacadeError`` with
+        ``workspace.itemNotInSources``.
+        """
+        params: dict[str, Any] = {"id": workspace_id, "kind": kind, "ref_id": ref_id}
+        if label is not None:
+            params["label"] = label
+        return self.request("add_workspace_item", params)
+
+    def remove_workspace_item(self, workspace_id: str, kind: str, ref_id: str) -> Any:
+        """Unfile a library item from a workspace."""
+        return self.request(
+            "remove_workspace_item", {"id": workspace_id, "kind": kind, "ref_id": ref_id}
+        )
+
+    def get_index_status(self, workspace_id: str) -> Any:
+        """How the workspace's library index is doing (idle / indexing / paused)."""
+        return self.request("get_index_status", {"id": workspace_id})
+
+    def rescan_workspace(self, workspace_id: str) -> Any:
+        """Scan this workspace's material again now."""
+        return self.request("rescan_workspace", {"id": workspace_id})
+
     def set_mute(self, side: str, muted: bool) -> Any:
         """Mute or unmute one stream (``you`` or ``them``); returns {side, muted}.
 

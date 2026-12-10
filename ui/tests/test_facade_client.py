@@ -178,6 +178,88 @@ def test_delete_workspace_refuses_general(fake_sidecar: FakeSidecar) -> None:
         assert excinfo.value.code == "workspace.generalCantDelete"
 
 
+# --- T38: library roots and index status over the Facade ---
+
+
+def test_list_library_shows_items_and_the_workspaces_using_them(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        made = client.create_workspace("A")
+        ws = made["workspace"]["id"]
+        client.add_workspace_item(ws, "folder", "f1", label="My Notes")
+        listed = client.list_library()
+        f1 = next(i for i in listed if i["ref_id"] == "f1")
+        assert f1["kind"] == "folder"
+        assert f1["workspace_ids"] == [ws]
+
+
+def test_add_workspace_item_files_and_indexes_a_folder(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        made = client.create_workspace("A")
+        ws = made["workspace"]["id"]
+        added = client.add_workspace_item(ws, "folder", "f1")
+        assert added == {}
+
+
+def test_add_workspace_item_refuses_an_item_not_in_sources(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        made = client.create_workspace("A")
+        ws = made["workspace"]["id"]
+        with pytest.raises(FacadeError) as excinfo:
+            client.add_workspace_item(ws, "folder", "ghost")
+        assert excinfo.value.code == "workspace.itemNotInSources"
+
+
+def test_add_workspace_item_refuses_bad_fields(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        made = client.create_workspace("A")
+        ws = made["workspace"]["id"]
+        with pytest.raises(FacadeError) as excinfo:
+            client.add_workspace_item(ws, "blob", "f1")
+        assert excinfo.value.code == "bad_request"
+        with pytest.raises(FacadeError) as excinfo:
+            client.request("add_workspace_item", {"kind": "folder"})
+        assert excinfo.value.code == "bad_request"
+
+
+def test_remove_workspace_item_unfiles_the_item(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        made = client.create_workspace("A")
+        ws = made["workspace"]["id"]
+        client.add_workspace_item(ws, "folder", "f1")
+        assert client.remove_workspace_item(ws, "folder", "f1") == {}
+        listed = client.list_library()
+        f1 = next(i for i in listed if i["ref_id"] == "f1")
+        assert f1["workspace_ids"] == []
+
+
+def test_get_index_status_reports_the_workspace_index(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        made = client.create_workspace("A")
+        ws = made["workspace"]["id"]
+        status = client.get_index_status(ws)
+        assert status["workspace_id"] == ws
+        assert status["state"] in ("idle", "indexing", "paused")
+        assert status["done"] == 0
+        assert status["total"] == 0
+        assert status["passages"] == 0
+        assert status["folders"] == []
+
+
+def test_rescan_workspace_queues_a_rescan(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        made = client.create_workspace("A")
+        ws = made["workspace"]["id"]
+        assert client.rescan_workspace(ws) == {}
+        assert fake_sidecar._rescanned == [ws]
+
+
+def test_rescan_workspace_refuses_an_unknown_workspace(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        with pytest.raises(FacadeError) as excinfo:
+            client.rescan_workspace("nope")
+        assert excinfo.value.code == "workspace.gone"
+
+
 def test_handshake_rejects_an_unsupported_protocol(fake_sidecar: FakeSidecar) -> None:
     with FacadeClient(fake_sidecar.port) as client:
         with pytest.raises(FacadeError) as excinfo:

@@ -6,19 +6,25 @@
 
 use crate::audio::capture_supervisor::{CaptureSide, CaptureState, CaptureStatus};
 use crate::audio::per_app::ThemSourceStatus;
+use crate::context::ContextManager;
 use crate::db::DatabaseManager;
 use crate::events::{Emit, EventEmit};
+use crate::sources::config::PersonalSourcesConfig;
 use crate::stt::provider::TranscriptResult;
 use crate::stt::{emit_segment, TranscriptSegmentPayload};
 use crate::state::{AnswerSession, AnswerStatus, MeetingSession, MeetingStatus};
 use crate::user_error::UserError;
 use crate::workspace::{purge, store};
-use crate::workspace::types::{CreateWorkspaceInput, DeleteMode, WorkspacePatch};
+use crate::workspace::library::{self, LibrarySnapshot};
+use crate::workspace::sources_seed;
+use crate::workspace::types::{CreateWorkspaceInput, DeleteMode, ItemKind, WorkspacePatch};
+use crate::workspace_chat::hub::{ChatHub, Wake};
+use crate::workspace_chat::ops;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 /// Protocol revision this Sidecar speaks.
 pub const PROTOCOL: u32 = 1;
@@ -436,6 +442,14 @@ pub struct Facade {
     /// Database the workspace verbs read and write. `None` until the Sidecar
     /// opened one (run_headless); without it workspace verbs report unavailable.
     db: Option<Arc<Mutex<DatabaseManager>>>,
+    /// Saved sources (folders and servers) the library lists and the indexer uses.
+    personal_sources: Option<Arc<RwLock<PersonalSourcesConfig>>>,
+    /// The context library: loaded documents and notes.
+    context: Option<Arc<Mutex<ContextManager>>>,
+    /// The chat hub: index progress and wake-ups for index verbs.
+    hub: Option<Arc<ChatHub>>,
+    /// Whether a Meeting is active (decides `indexing` vs `paused`).
+    meeting_active: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     /// Events queued during dispatch (flushed after the response line).
     events: PendingEvents,
     /// Capture readiness at the meeting seam.
@@ -491,6 +505,10 @@ impl Facade {
             server_version: env!("CARGO_PKG_VERSION").to_string(),
             meeting: None,
             db: None,
+            personal_sources: None,
+            context: None,
+            hub: None,
+            meeting_active: None,
             events: PendingEvents::default(),
             capture: CaptureMachine::new(),
             stt: SttStatusMachine::new(),
@@ -629,6 +647,11 @@ impl Facade {
             "update_workspace" => self.update_workspace(id, &params),
             "archive_workspace" => self.archive_workspace(id, &params),
             "delete_workspace" => self.delete_workspace(id, &params),
+            "list_library" => self.list_library(id, &params),
+            "add_workspace_item" => self.add_workspace_item(id, &params),
+            "remove_workspace_item" => self.remove_workspace_item(id, &params),
+            "get_index_status" => self.get_index_status(id, &params),
+            "rescan_workspace" => self.rescan_workspace(id, &params),
             "" => error_response(id, "bad_request", "missing verb"),
             other => error_response(id, "unknown_verb", &format!("unknown verb: {other}")),
         }
@@ -927,6 +950,184 @@ impl Facade {
             }
             Err(e) => error_response(id, &e.code, &e.message),
         }
+    }
+
+    /// `list_library`: the whole library (documents, folders, servers) with the
+    /// workspaces that use each item.
+    fn list_library(&mut self, _id: Value, _params: &Value) -> Response {
+        let mgr = match self.db_lock() {
+            Ok(mgr) => mgr,
+            Err(e) => return error_response(Value::Null, &e.code, &e.message),
+        };
+        let conn = mgr.connection();
+        let members = match store::memberships(conn) {
+            Ok(m) => m,
+            Err(e) => return error_response(Value::Null, &e.code, &e.message),
+        };
+        let sources = self
+            .personal_sources
+            .as_ref()
+            .and_then(|s| s.read().ok())
+            .map(|g| (*g).clone())
+            .unwrap_or_default();
+        let resources = self
+            .context
+            .as_ref()
+            .and_then(|c| c.lock().ok())
+            .map(|c| c.list_resources())
+            .unwrap_or_default();
+        let library = LibrarySnapshot::from_app(&resources, &sources);
+        let items = library::library_items(&members, &library);
+        Response {
+            id: Value::Null,
+            ok: true,
+            result: Some(serde_json::to_value(&items).unwrap()),
+            error: None,
+        }
+    }
+
+    /// `add_workspace_item`: file a saved folder or server in a workspace
+    /// (library root). The item must already be in the saved sources.
+    fn add_workspace_item(&mut self, id: Value, params: &Value) -> Response {
+        let workspace_id = match params.get("id").and_then(Value::as_str) {
+            Some(ws) if !ws.is_empty() => ws.to_string(),
+            _ => return error_response(id, "bad_request", "missing workspace id"),
+        };
+        let kind = match params
+            .get("kind")
+            .and_then(Value::as_str)
+            .and_then(ItemKind::parse)
+        {
+            Some(k) => k,
+            None => return error_response(id, "bad_request", "missing or unknown kind"),
+        };
+        let ref_id = match params.get("ref_id").and_then(Value::as_str) {
+            Some(r) if !r.is_empty() => r.to_string(),
+            _ => return error_response(id, "bad_request", "missing ref_id"),
+        };
+        let label = params.get("label").and_then(Value::as_str).map(str::to_string);
+        let mgr = match self.db_lock() {
+            Ok(mgr) => mgr,
+            Err(e) => return error_response(id, &e.code, &e.message),
+        };
+        let conn = mgr.connection();
+        let sources = self
+            .personal_sources
+            .as_ref()
+            .and_then(|s| s.read().ok())
+            .map(|g| (*g).clone())
+            .unwrap_or_default();
+        if !sources_seed::is_configured(&sources, kind, &ref_id) {
+            return error_response(
+                id,
+                "workspace.itemNotInSources",
+                "That folder or server is not in your saved sources.",
+            );
+        }
+        if let Err(e) = store::add_item(conn, &workspace_id, kind, &ref_id, label.as_deref()) {
+            return error_response(id, &e.code, &e.message);
+        }
+        // A folder linked to a workspace is indexed now.
+        if kind == ItemKind::Folder {
+            if let Some(hub) = self.hub.as_ref() {
+                hub.wake(Wake::Folder(ref_id));
+            }
+        }
+        Response { id, ok: true, result: Some(json!({})), error: None }
+    }
+
+    /// `remove_workspace_item`: unfile a library item from a workspace. A folder
+    /// no longer linked anywhere loses its index at once.
+    fn remove_workspace_item(&mut self, id: Value, params: &Value) -> Response {
+        let workspace_id = match params.get("id").and_then(Value::as_str) {
+            Some(ws) if !ws.is_empty() => ws.to_string(),
+            _ => return error_response(id, "bad_request", "missing workspace id"),
+        };
+        let kind = match params
+            .get("kind")
+            .and_then(Value::as_str)
+            .and_then(ItemKind::parse)
+        {
+            Some(k) => k,
+            None => return error_response(id, "bad_request", "missing or unknown kind"),
+        };
+        let ref_id = match params.get("ref_id").and_then(Value::as_str) {
+            Some(r) if !r.is_empty() => r.to_string(),
+            _ => return error_response(id, "bad_request", "missing ref_id"),
+        };
+        let mgr = match self.db_lock() {
+            Ok(mgr) => mgr,
+            Err(e) => return error_response(id, &e.code, &e.message),
+        };
+        let conn = mgr.connection();
+        if let Err(e) = store::remove_item(conn, &workspace_id, kind, &ref_id) {
+            return error_response(id, &e.code, &e.message);
+        }
+        if kind == ItemKind::Folder {
+            let still: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM workspace_items WHERE kind = 'folder' AND ref_id = ?1",
+                    [&ref_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(1);
+            if let Some(hub) = self.hub.as_ref() {
+                if still == 0 {
+                    hub.wake(Wake::RemoveFolder(ref_id));
+                } else {
+                    hub.wake(Wake::Folder(ref_id));
+                }
+            }
+        }
+        Response { id, ok: true, result: Some(json!({})), error: None }
+    }
+
+    /// `get_index_status`: how the workspace's library index is doing, while it runs.
+    fn get_index_status(&mut self, id: Value, params: &Value) -> Response {
+        let workspace_id = match params.get("id").and_then(Value::as_str) {
+            Some(ws) if !ws.is_empty() => ws.to_string(),
+            _ => return error_response(id, "bad_request", "missing workspace id"),
+        };
+        let active = self.meeting_active.as_ref().map(|f| f()).unwrap_or(false);
+        let mgr = match self.db_lock() {
+            Ok(mgr) => mgr,
+            Err(e) => return error_response(id, &e.code, &e.message),
+        };
+        let conn = mgr.connection();
+        let hub = match self.hub.as_ref() {
+            Some(h) => h,
+            None => return error_response(id, "workspace.unavailable", "The indexer is not running."),
+        };
+        match ops::index_status(conn, hub, &workspace_id, active) {
+            Ok(status) => Response {
+                id,
+                ok: true,
+                result: Some(serde_json::to_value(&status).unwrap()),
+                error: None,
+            },
+            Err(e) => error_response(id, &e.code, &e.message),
+        }
+    }
+
+    /// `rescan_workspace`: scan this workspace's material again now.
+    fn rescan_workspace(&mut self, id: Value, params: &Value) -> Response {
+        let workspace_id = match params.get("id").and_then(Value::as_str) {
+            Some(ws) if !ws.is_empty() => ws.to_string(),
+            _ => return error_response(id, "bad_request", "missing workspace id"),
+        };
+        let mgr = match self.db_lock() {
+            Ok(mgr) => mgr,
+            Err(e) => return error_response(id, &e.code, &e.message),
+        };
+        let conn = mgr.connection();
+        if store::get_workspace(conn, &workspace_id).is_err() {
+            return error_response(id, "workspace.gone", "This workspace no longer exists.");
+        }
+        if let Some(hub) = self.hub.as_ref() {
+            hub.set_open_workspace(Some(workspace_id.clone()));
+            hub.wake(Wake::Rescan);
+        }
+        Response { id, ok: true, result: Some(json!({})), error: None }
     }
 
     /// `set_mute`: mute or unmute one stream (`side` is `you` or `them`).
@@ -1332,19 +1533,54 @@ pub struct FacadeTcp {
     listener: TcpListener,
     /// Database the served Facades read and write for workspace verbs.
     db: Option<Arc<Mutex<DatabaseManager>>>,
+    /// Saved sources (folders and servers) the library lists and the indexer uses.
+    personal_sources: Option<Arc<RwLock<PersonalSourcesConfig>>>,
+    /// The context library: loaded documents and notes.
+    context: Option<Arc<Mutex<ContextManager>>>,
+    /// The chat hub: index progress and wake-ups for index verbs.
+    hub: Option<Arc<ChatHub>>,
+    /// Whether a Meeting is active (decides `indexing` vs `paused`).
+    meeting_active: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl FacadeTcp {
     /// Bind `127.0.0.1` with an ephemeral port (never a public interface).
     pub fn bind_localhost() -> std::io::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
-        Ok(Self { listener, db: None })
+        Ok(Self {
+            listener,
+            db: None,
+            personal_sources: None,
+            context: None,
+            hub: None,
+            meeting_active: None,
+        })
     }
 
     /// Set the database served to workspace verbs (production calls this before
     /// `run`; tests leave it `None`).
     pub fn with_db(&mut self, db: Option<Arc<Mutex<DatabaseManager>>>) {
         self.db = db;
+    }
+
+    /// Set the saved sources served to library verbs.
+    pub fn with_personal_sources(&mut self, sources: Option<Arc<RwLock<PersonalSourcesConfig>>>) {
+        self.personal_sources = sources;
+    }
+
+    /// Set the context library served to library verbs.
+    pub fn with_context(&mut self, context: Option<Arc<Mutex<ContextManager>>>) {
+        self.context = context;
+    }
+
+    /// Set the chat hub served to index verbs.
+    pub fn with_hub(&mut self, hub: Option<Arc<ChatHub>>) {
+        self.hub = hub;
+    }
+
+    /// Set the meeting-active predicate served to index status.
+    pub fn with_meeting_active(&mut self, f: Option<Arc<dyn Fn() -> bool + Send + Sync>>) {
+        self.meeting_active = f;
     }
 
     /// Port the parent process should connect to.
@@ -1380,7 +1616,14 @@ impl FacadeTcp {
     pub fn accept(&self) -> std::io::Result<FacadeConn> {
         let (stream, peer) = self.listener.accept()?;
         log::info!("Facade connection from {peer}");
-        FacadeConn::new(stream, self.db.clone())
+        FacadeConn::new(
+            stream,
+            self.db.clone(),
+            self.personal_sources.clone(),
+            self.context.clone(),
+            self.hub.clone(),
+            self.meeting_active.clone(),
+        )
     }
 
     /// Serve connections until shutdown. One client at a time.
@@ -1410,13 +1653,27 @@ pub struct FacadeConn {
 }
 
 impl FacadeConn {
-    fn new(stream: TcpStream, db: Option<Arc<Mutex<DatabaseManager>>>) -> std::io::Result<Self> {
+    fn new(
+        stream: TcpStream,
+        db: Option<Arc<Mutex<DatabaseManager>>>,
+        personal_sources: Option<Arc<RwLock<PersonalSourcesConfig>>>,
+        context: Option<Arc<Mutex<ContextManager>>>,
+        hub: Option<Arc<ChatHub>>,
+        meeting_active: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    ) -> std::io::Result<Self> {
         let _ = stream.set_nodelay(true);
         let reader = std::io::BufReader::new(stream.try_clone()?);
         Ok(Self {
             reader,
             writer: stream,
-            facade: Facade { db, ..Facade::new() },
+            facade: Facade {
+                db,
+                personal_sources,
+                context,
+                hub,
+                meeting_active,
+                ..Facade::new()
+            },
         })
     }
 
@@ -1468,6 +1725,7 @@ impl FacadeConn {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sources::config::NotesFolder;
     use serde_json::json;
 
     fn parse(line: &str) -> Value {
@@ -3387,6 +3645,133 @@ mod tests {
         let listed = facade.handle_line(r#"{"id":"1","verb":"workspaces"}"#).unwrap();
         assert_eq!(parse(&listed)["ok"], false);
         assert_eq!(parse(&listed)["error"]["code"], "workspace.unavailable");
+    }
+
+    // --- T38: library roots and index status over the Facade ---
+
+    fn lib_facade() -> Facade {
+        let mut facade = db_facade();
+        let temp = std::env::temp_dir().join(format!("nexq-lib-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let sources = Arc::new(RwLock::new(PersonalSourcesConfig {
+            notes_folders: vec![NotesFolder {
+                id: "f1".into(),
+                label: "Notes".into(),
+                path: temp.to_string_lossy().into_owned(),
+                enabled: true,
+            }],
+            ..Default::default()
+        }));
+        facade.personal_sources = Some(sources);
+        facade.context = Some(Arc::new(Mutex::new(ContextManager::new())));
+        facade.hub = Some(ChatHub::new());
+        facade
+    }
+
+    #[test]
+    fn list_library_shows_items_and_the_workspaces_using_them() {
+        let mut facade = lib_facade();
+        let made = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"A"}}"#).unwrap()));
+        let ws = made["id"].as_str().unwrap().to_string();
+        let added = parse(&facade.handle_line(&format!(
+            r#"{{"id":"2","verb":"add_workspace_item","params":{{"id":"{}","kind":"folder","ref_id":"f1","label":"My Notes"}}}}"#,
+            ws
+        )).unwrap());
+        assert_eq!(added["ok"], true);
+        let listed = parse(&facade.handle_line(r#"{"id":"3","verb":"list_library"}"#).unwrap());
+        assert_eq!(listed["ok"], true);
+        let items = listed["result"].as_array().expect("library is a list");
+        let f1 = items.iter().find(|i| i["ref_id"] == "f1").expect("f1 is in the library");
+        assert_eq!(f1["kind"], "folder");
+        assert_eq!(f1["workspace_ids"], json!([ws]));
+        assert_eq!(f1["name"], "Notes");
+    }
+
+    #[test]
+    fn add_workspace_item_refuses_an_item_not_in_sources() {
+        let mut facade = lib_facade();
+        let made = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"A"}}"#).unwrap()));
+        let ws = made["id"].as_str().unwrap().to_string();
+        let refused = parse(&facade.handle_line(&format!(
+            r#"{{"id":"2","verb":"add_workspace_item","params":{{"id":"{}","kind":"folder","ref_id":"ghost"}}}}"#,
+            ws
+        )).unwrap());
+        assert_eq!(refused["ok"], false);
+        assert_eq!(refused["error"]["code"], "workspace.itemNotInSources");
+    }
+
+    #[test]
+    fn add_workspace_item_refuses_bad_fields() {
+        let mut facade = lib_facade();
+        let made = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"A"}}"#).unwrap()));
+        let ws = made["id"].as_str().unwrap().to_string();
+        let none = parse(&facade.handle_line(r#"{"id":"2","verb":"add_workspace_item","params":{"kind":"folder"}}"#).unwrap());
+        assert_eq!(none["ok"], false);
+        assert_eq!(none["error"]["code"], "bad_request");
+        let unknown_kind = parse(&facade.handle_line(&format!(
+            r#"{{"id":"3","verb":"add_workspace_item","params":{{"id":"{}","kind":"blob","ref_id":"f1"}}}}"#,
+            ws
+        )).unwrap());
+        assert_eq!(unknown_kind["ok"], false);
+        assert_eq!(unknown_kind["error"]["code"], "bad_request");
+    }
+
+    #[test]
+    fn remove_workspace_item_removes_the_membership() {
+        let mut facade = lib_facade();
+        let made = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"A"}}"#).unwrap()));
+        let ws = made["id"].as_str().unwrap().to_string();
+        facade.handle_line(&format!(
+            r#"{{"id":"2","verb":"add_workspace_item","params":{{"id":"{}","kind":"folder","ref_id":"f1"}}}}"#,
+            ws
+        )).unwrap();
+        let removed = parse(&facade.handle_line(&format!(
+            r#"{{"id":"3","verb":"remove_workspace_item","params":{{"id":"{}","kind":"folder","ref_id":"f1"}}}}"#,
+            ws
+        )).unwrap());
+        assert_eq!(removed["ok"], true);
+        let listed = parse(&facade.handle_line(r#"{"id":"4","verb":"list_library"}"#).unwrap());
+        let items = listed["result"].as_array().expect("library is a list");
+        let f1 = items.iter().find(|i| i["ref_id"] == "f1").expect("f1 stays in the library, unfiled");
+        assert_eq!(f1["workspace_ids"], json!([]), "the membership is gone so f1 is unfiled");
+    }
+
+    #[test]
+    fn get_index_status_reports_the_workspace_index() {
+        let mut facade = lib_facade();
+        let made = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"A"}}"#).unwrap()));
+        let ws = made["id"].as_str().unwrap().to_string();
+        let status = parse(&facade.handle_line(&format!(
+            r#"{{"id":"2","verb":"get_index_status","params":{{"id":"{}"}}}}"#,
+            ws
+        )).unwrap());
+        assert_eq!(status["ok"], true);
+        assert_eq!(status["result"]["workspace_id"], ws);
+        assert_eq!(status["result"]["state"], "idle");
+        assert_eq!(status["result"]["done"], 0);
+        assert_eq!(status["result"]["total"], 0);
+        assert_eq!(status["result"]["passages"], 0);
+        assert!(status["result"]["folders"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn rescan_workspace_queues_a_rescan() {
+        let mut facade = lib_facade();
+        let made = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"A"}}"#).unwrap()));
+        let ws = made["id"].as_str().unwrap().to_string();
+        let res = parse(&facade.handle_line(&format!(
+            r#"{{"id":"2","verb":"rescan_workspace","params":{{"id":"{}"}}}}"#,
+            ws
+        )).unwrap());
+        assert_eq!(res["ok"], true);
+    }
+
+    #[test]
+    fn rescan_workspace_refuses_an_unknown_workspace() {
+        let mut facade = lib_facade();
+        let res = parse(&facade.handle_line(r#"{"id":"1","verb":"rescan_workspace","params":{"id":"nope"}}"#).unwrap());
+        assert_eq!(res["ok"], false);
+        assert_eq!(res["error"]["code"], "workspace.gone");
     }
 
 }

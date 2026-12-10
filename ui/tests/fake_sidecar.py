@@ -48,6 +48,14 @@ class FakeSidecar:
         self._workspace_counter = 0
         # Meeting ids filed in each workspace (for the delete guard and count).
         self._meetings_by_workspace: dict[str, list[str]] = {}
+        # Library roots filed per workspace (T38): workspace_id -> [{kind, ref_id, label}].
+        self._library: dict[str, list[dict[str, Any]]] = {}
+        # Every library item ever added: (kind, ref_id) -> label.
+        self._library_items: dict[tuple[str, str], str | None] = {}
+        # Saved sources the library and indexer read (kind -> ids).
+        self._sources: dict[str, list[str]] = {"folder": ["f1"], "server": []}
+        # Workspaces rescanned on demand (T38).
+        self._rescanned: list[str] = []
         self._segment_counter = 0
         self._you_muted = False
         self._them_muted = False
@@ -100,6 +108,10 @@ class FakeSidecar:
     def set_handler(self, verb: str, handler: Handler) -> None:
         """Answer `verb` with `handler(params) -> result` instead of unknown_verb."""
         self._handlers[verb] = handler
+
+    def set_library_sources(self, folders: list[str], servers: list[str]) -> None:
+        """Configure which folders/servers the fake treats as saved sources."""
+        self._sources = {"folder": list(folders), "server": list(servers)}
 
     def push_you_segment(
         self,
@@ -340,6 +352,16 @@ class FakeSidecar:
             return self._archive_workspace(id_, params)
         if verb == "delete_workspace":
             return self._delete_workspace(id_, params)
+        if verb == "list_library":
+            return self._list_library(id_, params)
+        if verb == "add_workspace_item":
+            return self._add_workspace_item(id_, params)
+        if verb == "remove_workspace_item":
+            return self._remove_workspace_item(id_, params)
+        if verb == "get_index_status":
+            return self._get_index_status(id_, params)
+        if verb == "rescan_workspace":
+            return self._rescan_workspace(id_, params)
         if verb == "":
             return _fail(id_, "bad_request", "missing verb").to_line()
         handler = self._handlers.get(verb)
@@ -623,6 +645,100 @@ class FakeSidecar:
             return _fail(id_, "workspace.gone", "This workspace no longer exists.").to_line()
         deleted = len(self._meetings_by_workspace.pop(wid, []))
         return Response(id=id_, ok=True, result={"deleted": deleted}).to_line()
+
+    # --- T38: library roots and index status ---
+
+    def _workspaces_for(self, kind: str, ref_id: str) -> list[str]:
+        found: list[str] = []
+        for ws, items in self._library.items():
+            if any(it["kind"] == kind and it["ref_id"] == ref_id for it in items):
+                found.append(ws)
+        return sorted(found)
+
+    def _list_library(self, id_: Any, params: dict[str, Any]) -> str:
+        out: list[dict[str, Any]] = []
+        for (kind, ref_id), label in self._library_items.items():
+            workspaces = self._workspaces_for(kind, ref_id)
+            out.append(
+                {
+                    "kind": kind,
+                    "ref_id": ref_id,
+                    "name": label or ref_id,
+                    "status": "ready",
+                    "detail": None,
+                    "tokens": None,
+                    "workspace_ids": workspaces,
+                    "unfiled": not workspaces,
+                }
+            )
+        return Response(id=id_, ok=True, result=out).to_line()
+
+    def _add_workspace_item(self, id_: Any, params: dict[str, Any]) -> str:
+        ws = params.get("id")
+        kind = params.get("kind")
+        ref_id = params.get("ref_id")
+        if (
+            not isinstance(ws, str)
+            or not ws
+            or kind not in ("folder", "server")
+            or not isinstance(ref_id, str)
+            or not ref_id
+        ):
+            return _fail(id_, "bad_request", "missing workspace id, kind or ref_id").to_line()
+        if ws not in self._workspaces:
+            return _fail(id_, "workspace.gone", "This workspace no longer exists.").to_line()
+        if ref_id not in self._sources.get(kind, []):
+            return _fail(
+                id_, "workspace.itemNotInSources", "That folder or server is not in your saved sources."
+            ).to_line()
+        label = params.get("label")
+        if not isinstance(label, str):
+            label = None
+        self._library_items[(kind, ref_id)] = label
+        self._library.setdefault(ws, []).append({"kind": kind, "ref_id": ref_id, "label": label})
+        return Response(id=id_, ok=True, result={}).to_line()
+
+    def _remove_workspace_item(self, id_: Any, params: dict[str, Any]) -> str:
+        ws = params.get("id")
+        kind = params.get("kind")
+        ref_id = params.get("ref_id")
+        if (
+            not isinstance(ws, str)
+            or not ws
+            or kind not in ("folder", "server")
+            or not isinstance(ref_id, str)
+            or not ref_id
+        ):
+            return _fail(id_, "bad_request", "missing workspace id, kind or ref_id").to_line()
+        items = self._library.get(ws, [])
+        self._library[ws] = [it for it in items if not (it["kind"] == kind and it["ref_id"] == ref_id)]
+        return Response(id=id_, ok=True, result={}).to_line()
+
+    def _get_index_status(self, id_: Any, params: dict[str, Any]) -> str:
+        ws = params.get("id")
+        if not isinstance(ws, str) or not ws:
+            return _fail(id_, "bad_request", "missing workspace id").to_line()
+        return Response(
+            id=id_,
+            ok=True,
+            result={
+                "workspace_id": ws,
+                "state": "idle",
+                "done": 0,
+                "total": 0,
+                "passages": 0,
+                "skipped": [],
+                "last_indexed_at": None,
+                "folders": [],
+            },
+        ).to_line()
+
+    def _rescan_workspace(self, id_: Any, params: dict[str, Any]) -> str:
+        ws = params.get("id")
+        if not isinstance(ws, str) or not ws or ws not in self._workspaces:
+            return _fail(id_, "workspace.gone", "This workspace no longer exists.").to_line()
+        self._rescanned.append(ws)
+        return Response(id=id_, ok=True, result={}).to_line()
 
     def _handshake(self, id_: Any, params: dict[str, Any]) -> str:
         asked = params.get("protocol")
