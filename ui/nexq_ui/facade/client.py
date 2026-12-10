@@ -239,6 +239,12 @@ class FacadeClient:
         """Resume the brief for a meeting; returns {}."""
         return self.request("brief_resume", {"meeting_id": meeting_id})
 
+    def point_tick(self, meeting_id: str, point_id: str, ticked: bool) -> Any:
+        """Tick or un-tick one talking point in a meeting; returns {}."""
+        return self.request(
+            "point_tick", {"meeting_id": meeting_id, "point_id": point_id, "ticked": ticked}
+        )
+
     def suggest_memory(
         self, workspace_id: str, meeting_id: str, confirm_private: bool = False
     ) -> Any:

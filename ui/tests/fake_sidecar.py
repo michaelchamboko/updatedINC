@@ -67,6 +67,8 @@ class FakeSidecar:
         self._answer_counter = 0
         # Brief control calls (T43): (verb, meeting_id) in receipt order.
         self._brief_calls: list[tuple[str, str]] = []
+        # Talking point ticks (T44): (point_id, ticked) in receipt order.
+        self._point_calls: list[tuple[str, str, bool]] = []
         # Workspace memory suggestions: workspace_id -> [{id, kind, title, text,
         # source_meeting, source_ms, status}]. status is "suggested" | "saved".
         self._memory: dict[str, list[dict[str, Any]]] = {}
@@ -83,6 +85,11 @@ class FakeSidecar:
     def brief_calls(self) -> list[tuple[str, str]]:
         """Brief control calls received: ``("brief_start"|...|"brief_stop", meeting_id)``."""
         return list(self._brief_calls)
+
+    @property
+    def point_calls(self) -> list[tuple[str, str, bool]]:
+        """Talking point tick calls received: ``("point_tick", point_id, ticked)``."""
+        return list(self._point_calls)
 
     @property
     def suggests(self) -> list[dict[str, Any]]:
@@ -395,6 +402,8 @@ class FakeSidecar:
             return self._brief_pause(id_, params)
         if verb == "brief_resume":
             return self._brief_resume(id_, params)
+        if verb == "point_tick":
+            return self._point_tick(id_, params)
         if verb == "list_memory":
             return self._list_memory(id_, params)
         if verb == "suggest_memory":
@@ -666,6 +675,19 @@ class FakeSidecar:
     def _meeting_id_param(id_: Any, params: dict[str, Any]) -> str | None:
         mid = params.get("meeting_id")
         return mid if isinstance(mid, str) and mid else None
+
+    def _point_tick(self, id_: Any, params: dict[str, Any]) -> str:
+        mid = self._meeting_id_param(id_, params)
+        point_id = params.get("point_id")
+        ticked = params.get("ticked")
+        if mid is None:
+            return _fail(id_, "bad_request", "missing meeting id").to_line()
+        if not isinstance(point_id, str) or not point_id:
+            return _fail(id_, "bad_request", "missing point id").to_line()
+        if not isinstance(ticked, bool):
+            return _fail(id_, "bad_request", "missing ticked").to_line()
+        self._point_calls.append(("point_tick", point_id, ticked))
+        return Response(id=id_, ok=True, result={}).to_line()
 
     # --- T41: workspace memory suggestions ---
 

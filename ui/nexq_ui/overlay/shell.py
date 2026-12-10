@@ -16,6 +16,7 @@ from nexq_ui.overlay.link import (
     STATUS_CONNECTING,
     SidecarLink,
 )
+from nexq_ui.overlay.points import PointsView
 from nexq_ui.overlay.transcript import TranscriptView
 
 
@@ -56,6 +57,8 @@ class OverlayShell(QWidget):
         layout.addWidget(transcript, 1)
         layout.addWidget(answer, 1)
         layout.addWidget(self._brief)
+        self._points = PointsView(None)
+        layout.addWidget(self._points)
 
         self._status_label = status
         self._transcript = transcript
@@ -83,6 +86,11 @@ class OverlayShell(QWidget):
         """The brief pane: topic card and start/pause/resume/stop controls."""
         return self._brief
 
+    @property
+    def points(self) -> PointsView:
+        """The talking points pane: per-workspace notes, ticked off as you speak."""
+        return self._points
+
     def set_link(self, link: SidecarLink) -> None:
         """Mirror the link's connection status and subscribe to live events.
 
@@ -92,6 +100,7 @@ class OverlayShell(QWidget):
         link.on_status(self._on_link_status)
         self._apply_status(link.status)
         self._brief.set_client(link.client)
+        self._points.set_client(link.client)
         self._resubscribe_client()
 
     def report_status(self, status: str) -> None:
@@ -157,6 +166,7 @@ class OverlayShell(QWidget):
         client = self._link.client if self._link is not None else None
         if client is not None:
             self._brief.set_client(client)
+            self._points.set_client(client)
             self._unsubscribe_events = client.on_event(self._on_facade_event)
 
     def _on_facade_event(self, event: Event) -> None:
@@ -169,6 +179,7 @@ class OverlayShell(QWidget):
             except (KeyError, TypeError, ValueError):
                 return
             self._transcript.report_segment(segment)
+            self._points.report_segment(segment)
         elif event.event == "answer_token":
             try:
                 token = AnswerToken.from_value(event.payload)
@@ -187,6 +198,12 @@ class OverlayShell(QWidget):
         elif event.event == "brief_state":
             if isinstance(event.payload, dict):
                 self._brief.report_state(event.payload)
+        elif event.event == "points_list":
+            if isinstance(event.payload, dict):
+                self._points.report_points(event.payload)
+        elif event.event == "point_ticked":
+            if isinstance(event.payload, dict):
+                self._points.report_point_ticked(event.payload)
 
     def _apply_status(self, status: str) -> None:
         self._last_status = status
