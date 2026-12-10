@@ -72,6 +72,25 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Tag build runs tests and smoke before packaging: the Sidecar is the packaged
+      # artifact the installer and zip ship, so gate on it here.
+      - name: Run Rust tests
+        working-directory: core
+        run: cargo test --lib -- --skip a_thousand_meetings_are_read_quickly
+
+      - name: Build release Sidecar
+        shell: pwsh
+        working-directory: core
+        run: |
+          cargo build --release --bin nexq
+          Copy-Item target/release/nexq.exe target/release/nexq-core.exe -Force
+
+      - name: Run Sidecar smoke pack
+        shell: pwsh
+        working-directory: ui
+        run: |
+          $sidecar = Join-Path ${env:GITHUB_WORKSPACE} 'target\release\nexq-core.exe'
+          python -m nexq_ui.smoke $sidecar
 
       # Built here, not by tauri-action, so nothing is published before the installer is
       # signed. No updater artifacts in the build, so the updater key never reaches build
@@ -183,6 +202,30 @@ jobs:
           overwrite: true
           retention-days: 7
 
+      # Package the portable zip from the release Sidecar and staged ONNX Runtime,
+      # and ship it next to the installer on the release page.
+      - name: Cache ONNX Runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: core/ort
+          key: ort-${{ runner.os }}-${{ hashFiles('scripts/fetch-onnxruntime.mjs') }}
+
+      - name: Stage ONNX Runtime
+        run: node scripts/fetch-onnxruntime.mjs
+
+      - name: Package portable zip
+        shell: pwsh
+        run: python scripts/package_zip.py
+
+      - name: Keep the portable zip
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-zip
+          path: target/release/nexq-native-portable-win64.zip
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
   # Creates the release with the same assets and latest.json tauri-action made; the Mac
   # and Linux jobs add their parts. Never use --clobber here: it would drop their entries.
   windows-publish:
@@ -197,6 +240,11 @@ jobs:
           name: windows-installer
           path: dist
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-zip
+          path: dist
+
       - name: Publish the release
         shell: pwsh
         env:
@@ -207,7 +255,9 @@ jobs:
           $version = $env:TAG.TrimStart('v')
           $name = "NexQ_${version}_x64-setup.exe"
           $exe = Join-Path dist $name
+          $zip = Join-Path dist "nexq-native-portable-win64.zip"
           if (-not (Test-Path $exe) -or -not (Test-Path "$exe.sig")) { throw "Missing $name or its .sig" }
+          if (-not (Test-Path $zip)) { throw "Missing $zip" }
           $notes = "See [CHANGELOG.md](https://github.com/$($env:REPO)/blob/main/CHANGELOG.md) for details."
           $url = "https://github.com/$($env:REPO)/releases/download/$($env:TAG)/$name"
           $signature = (Get-Content "$exe.sig" -Raw).Trim()
@@ -228,7 +278,7 @@ jobs:
           }
           if ($check.version -ne $version) { throw 'latest.json has the wrong version' }
 
-          gh release create $env:TAG --repo $env:REPO --verify-tag --title "NexQ $($env:TAG)" --notes $notes $exe "$exe.sig" latest.json
+          gh release create $env:TAG --repo $env:REPO --verify-tag --title "NexQ $($env:TAG)" --notes $notes $exe "$exe.sig" $zip latest.json
 
       - name: Show latest.json
         continue-on-error: true

@@ -1,6 +1,6 @@
 [package]
 name = "nexq_core"
-version = "3.7.0"
+version = "0.1.0-alpha.1"
 description = "AI Meeting Assistant & Real-Time Interview Copilot"
 authors = ["NexQ"]
 edition = "2021"

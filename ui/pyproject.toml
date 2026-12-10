@@ -1,6 +1,6 @@
 [project]
 name = "nexq-native-ui"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 description = "NexQ Native floating overlay, launcher, settings, and tray (PySide6 client)"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
