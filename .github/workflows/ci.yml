@@ -102,6 +102,16 @@ jobs:
           Copy-Item ../target/release/nexq.exe ../target/release/nexq-core.exe -Force
           python -m nexq_ui.smoke ../target/release/nexq-core.exe
 
+      - name: Package portable zip
+        shell: pwsh
+        run: python scripts/package_zip.py
+
+      - name: Upload portable zip
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nexq-native-portable-win64
+          path: target/release/nexq-native-portable-win64.zip
+
   check-macos:
     runs-on: macos-15 # Apple Silicon
     steps:
