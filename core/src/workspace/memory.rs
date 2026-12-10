@@ -263,4 +263,36 @@ mod tests {
         let borrowing = crate::workspace::scope::scope_for_home(&conn, &a, &[b]).unwrap();
         assert_eq!(saved_for_scope(&conn, &borrowing).unwrap().len(), 2);
     }
+
+    #[test]
+    fn saving_a_memory_keeps_its_transcript_source_pointer() {
+        let conn = memory_db();
+        let a = new_ws(&conn, "A", false, false);
+        conn.execute(
+            "INSERT INTO meetings (id, title, start_time, workspace_id) VALUES ('m-a', 'A', '2026-01-01T00:00:00Z', ?1)",
+            [&a],
+        )
+        .unwrap();
+        let suggested = create_memory(
+            &conn,
+            MemoryCreate {
+                workspace_id: a.clone(),
+                kind: "fact".into(),
+                title: "t".into(),
+                text: "text".into(),
+                source_meeting: Some("m-a".into()),
+                source_ms: Some(60_000),
+                status: Some("suggested".into()),
+                unsupported: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(suggested.status.as_str(), "suggested");
+        let saved =
+            resolve_memory(&conn, &suggested.id, "save", Some(MemoryPatch::default())).unwrap();
+        assert_eq!(saved.status.as_str(), "saved");
+        // The source pointer (the transcript moment) is recorded on the saved item.
+        assert_eq!(saved.source_meeting.as_deref(), Some("m-a"));
+        assert_eq!(saved.source_ms, Some(60_000));
+    }
 }

@@ -112,3 +112,85 @@ def test_suggest_memory_sends_workspace_and_meeting(qapp, fake_sidecar: FakeSide
         ]
     finally:
         client.close()
+
+
+def test_saving_a_memory_records_its_transcript_source_pointer(qapp, fake_sidecar: FakeSidecar) -> None:
+    fake_sidecar.set_suggestions(WORKSPACE, [_suggested("mem-1", "Acme renewal", "Renew at 1,200 per seat.")])
+    client = _client(fake_sidecar)
+    try:
+        memory = MemorySuggestions(client, WORKSPACE)
+        memory.load()
+
+        save_btn = memory.findChild(QPushButton, "memorySave")
+        assert save_btn is not None
+        save_btn.click()
+
+        saved = fake_sidecar.saved_items(WORKSPACE)
+        assert len(saved) == 1
+        assert saved[0]["id"] == "mem-1"
+        assert saved[0]["status"] == "saved"
+        # The source pointer (the transcript moment) is recorded on the saved item.
+        assert saved[0]["source_meeting"] == MEETING
+        assert saved[0]["source_ms"] == 60_000
+    finally:
+        client.close()
+
+
+def test_clicking_the_source_emits_the_transcript_link(qapp, fake_sidecar: FakeSidecar) -> None:
+    fake_sidecar.set_suggestions(WORKSPACE, [_suggested("mem-1", "Acme renewal", "Renew at 1,200 per seat.")])
+    client = _client(fake_sidecar)
+    try:
+        memory = MemorySuggestions(client, WORKSPACE)
+        memory.load()
+        assert memory._table.rowCount() == 1
+
+        emitted: list[tuple[str, int]] = []
+        memory.source_link_clicked.connect(lambda meeting, ms: emitted.append((meeting, ms)))
+
+        # Click the Source column of the only row: the UI offers to open that transcript moment.
+        memory._table.cellClicked.emit(0, 3)
+
+        assert emitted == [(MEETING, 60_000)]
+    finally:
+        client.close()
+
+
+def test_clicking_a_source_without_moment_emits_nothing(qapp, fake_sidecar: FakeSidecar) -> None:
+    fake_sidecar.set_suggestions(
+        WORKSPACE,
+        [{**_suggested("mem-1", "Acme renewal", "Renew at 1,200 per seat."), "source_ms": None}],
+    )
+    client = _client(fake_sidecar)
+    try:
+        memory = MemorySuggestions(client, WORKSPACE)
+        memory.load()
+        assert memory._table.rowCount() == 1
+
+        emitted: list[tuple[str, int]] = []
+        memory.source_link_clicked.connect(lambda meeting, ms: emitted.append((meeting, ms)))
+
+        memory._table.cellClicked.emit(0, 3)
+
+        assert emitted == []
+    finally:
+        client.close()
+
+
+def test_a_broken_transcript_source_is_reported_not_ignored(qapp, fake_sidecar: FakeSidecar) -> None:
+    fake_sidecar.set_suggestions(
+        WORKSPACE,
+        [{**_suggested("mem-1", "Acme renewal", "Renew at 1,200 per seat."), "unsupported": True}],
+    )
+    client = _client(fake_sidecar)
+    try:
+        memory = MemorySuggestions(client, WORKSPACE)
+        memory.load()
+        assert memory._table.rowCount() == 1
+
+        source = memory._table.item(0, 3)
+        assert source is not None
+        assert source.text() == MEETING
+        # The broken link is reported on the source cell, not silently ignored.
+        assert source.toolTip() == "Source not found in transcript"
+    finally:
+        client.close()

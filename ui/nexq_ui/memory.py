@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -33,6 +34,8 @@ class MemoryItem:
     source_meeting: str | None
     source_ms: int | None
     status: str
+    # The suggested claim was not found in the meeting's transcript (the UI says so).
+    unsupported: bool = False
 
 
 class MemorySuggestions(QWidget):
@@ -45,6 +48,7 @@ class MemorySuggestions(QWidget):
     saved = Signal(str)
     dismissed = Signal(str)
     failed = Signal(str)
+    source_link_clicked = Signal(str, int)
 
     def __init__(
         self,
@@ -80,6 +84,7 @@ class MemorySuggestions(QWidget):
         layout.addWidget(self._suggest_btn)
 
         self._suggest_btn.clicked.connect(self._on_suggest_clicked)
+        self._table.cellClicked.connect(self._on_cell_clicked)
 
     def set_meeting(self, meeting_id: str | None) -> None:
         """Name the meeting the suggest button reads from; enables the button."""
@@ -103,6 +108,7 @@ class MemorySuggestions(QWidget):
                 source_meeting=it.get("source_meeting"),
                 source_ms=it.get("source_ms"),
                 status=str(it.get("status", "")),
+                unsupported=bool(it.get("unsupported", False)),
             )
             for it in raw
             if it.get("status") == "suggested"
@@ -132,7 +138,12 @@ class MemorySuggestions(QWidget):
             self._table.setItem(row, 0, QTableWidgetItem(item.kind))
             self._table.setItem(row, 1, QTableWidgetItem(item.title))
             self._table.setItem(row, 2, QTableWidgetItem(item.text))
-            self._table.setItem(row, 3, QTableWidgetItem(item.source_meeting or ""))
+            source = QTableWidgetItem(item.source_meeting or "")
+            if item.unsupported:
+                # A broken transcript link is reported on the source cell, not silently ignored.
+                source.setToolTip(self.tr("Source not found in transcript"))
+                source.setForeground(QColor("#C0392B"))
+            self._table.setItem(row, 3, source)
             save = QPushButton(self.tr("Save"), self)
             save.setObjectName("memorySave")
             save.clicked.connect(lambda checked, i=item.id: self._save(i))
@@ -141,6 +152,13 @@ class MemorySuggestions(QWidget):
             dismiss.clicked.connect(lambda checked, i=item.id: self._dismiss(i))
             self._table.setCellWidget(row, 4, save)
             self._table.setCellWidget(row, 5, dismiss)
+
+    def _on_cell_clicked(self, row: int, column: int) -> None:
+        if column != 3:
+            return
+        item = self._items[row]
+        if item.source_meeting and item.source_ms is not None:
+            self.source_link_clicked.emit(item.source_meeting, item.source_ms)
 
     def _save(self, item_id: str) -> None:
         try:
