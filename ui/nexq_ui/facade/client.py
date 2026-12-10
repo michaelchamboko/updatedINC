@@ -223,6 +223,30 @@ class FacadeClient:
         """Cancel an in-flight answer; returns {answer_id, cancelled}."""
         return self.request("cancel_answer", {"answer_id": answer_id})
 
+    def suggest_memory(
+        self, workspace_id: str, meeting_id: str, confirm_private: bool = False
+    ) -> Any:
+        """Propose memory items from an ended meeting; returns the suggestions."""
+        return self.request(
+            "suggest_memory",
+            {
+                "workspace_id": workspace_id,
+                "meeting_id": meeting_id,
+                "confirm_private": confirm_private,
+            },
+        )
+
+    def list_memory(self, workspace_id: str) -> Any:
+        """The workspace's saved and suggested memory items, newest first."""
+        return self.request("list_memory", {"workspace_id": workspace_id})
+
+    def resolve_memory(self, item_id: str, action: str, patch: dict[str, Any] | None = None) -> Any:
+        """Approve (``save``) or dismiss (``dismiss``) one suggestion, with optional edits."""
+        params: dict[str, Any] = {"id": item_id, "action": action}
+        if patch is not None:
+            params["patch"] = patch
+        return self.request("resolve_memory", params)
+
     def shutdown(self) -> Any:
         """Ask the Sidecar to exit cleanly; returns {"stopping": true}.
 

@@ -65,11 +65,46 @@ class FakeSidecar:
         # Answer sessions (T21): one per successful ask, id carries into T22 events.
         self._answers: list[dict[str, Any]] = []
         self._answer_counter = 0
+        # Workspace memory suggestions: workspace_id -> [{id, kind, title, text,
+        # source_meeting, source_ms, status}]. status is "suggested" | "saved".
+        self._memory: dict[str, list[dict[str, Any]]] = {}
+        self._suggest_calls: list[dict[str, Any]] = []
+        self._resolve_calls: list[dict[str, Any]] = []
+        self._memory_counter = 0
 
     @property
     def answers(self) -> list[dict[str, Any]]:
         """Answer session records created by ``ask``, in creation order."""
         return list(self._answers)
+
+    @property
+    def suggests(self) -> list[dict[str, Any]]:
+        """``suggest_memory`` requests received, in order."""
+        return list(self._suggest_calls)
+
+    @property
+    def resolves(self) -> list[dict[str, Any]]:
+        """``resolve_memory`` requests received, in order."""
+        return list(self._resolve_calls)
+
+    def set_suggestions(self, workspace_id: str, items: list[dict[str, Any]]) -> None:
+        """Seed the fake with suggested memory items for a workspace (tests only)."""
+        self._memory[workspace_id] = [
+            {**item, "status": "suggested", "id": item.get("id", f"mem-{self._memory_counter + i}")}
+            for i, item in enumerate(items)
+        ]
+        self._memory_counter += len(items)
+
+    def memory_items(self, workspace_id: str) -> list[dict[str, Any]]:
+        """The workspace's saved and suggested items (dismissed stay hidden)."""
+        return [it for it in self._memory.get(workspace_id, []) if it["status"] != "dismissed"]
+
+    def saved_items(self, workspace_id: str) -> list[dict[str, Any]]:
+        """The workspace's saved memory items."""
+        return [it for it in self._memory.get(workspace_id, []) if it["status"] == "saved"]
+
+    def _emit_memory_changed(self, workspace_id: str) -> None:
+        self.emit("memory_changed", {"workspace_id": workspace_id})
 
     def start(self) -> None:
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -345,6 +380,12 @@ class FakeSidecar:
             return self._ask(id_, params)
         if verb == "cancel_answer":
             return self._cancel_answer(id_, params)
+        if verb == "list_memory":
+            return self._list_memory(id_, params)
+        if verb == "suggest_memory":
+            return self._suggest_memory(id_, params)
+        if verb == "resolve_memory":
+            return self._resolve_memory(id_, params)
         if verb == "workspaces":
             return self._workspaces_verb(id_, params)
         if verb == "create_workspace":
@@ -575,6 +616,52 @@ class FakeSidecar:
         return _fail(
             id_, "answer_not_found", f"answer {answer_id} is not in flight"
         ).to_line()
+
+    # --- T41: workspace memory suggestions ---
+
+    def _list_memory(self, id_: Any, params: dict[str, Any]) -> str:
+        ws = params.get("workspace_id")
+        if not isinstance(ws, str) or not ws:
+            return _fail(id_, "bad_request", "missing workspace id").to_line()
+        return Response(
+            id=id_, ok=True, result={"items": self.memory_items(ws)}
+        ).to_line()
+
+    def _suggest_memory(self, id_: Any, params: dict[str, Any]) -> str:
+        ws = params.get("workspace_id")
+        meeting_id = params.get("meeting_id")
+        if not isinstance(ws, str) or not ws:
+            return _fail(id_, "bad_request", "missing workspace id").to_line()
+        if not isinstance(meeting_id, str) or not meeting_id:
+            return _fail(id_, "bad_request", "missing meeting id").to_line()
+        self._suggest_calls.append(
+            {"workspace_id": ws, "meeting_id": meeting_id, "confirm_private": params.get("confirm_private", False)}
+        )
+        return Response(id=id_, ok=True, result={"items": self.memory_items(ws)}).to_line()
+
+    def _resolve_memory(self, id_: Any, params: dict[str, Any]) -> str:
+        item_id = params.get("id")
+        action = params.get("action")
+        patch = params.get("patch")
+        if not isinstance(item_id, str) or not item_id:
+            return _fail(id_, "bad_request", "missing id").to_line()
+        if action not in ("save", "dismiss"):
+            return _fail(id_, "bad_request", "unknown action").to_line()
+        self._resolve_calls.append({"id": item_id, "action": action, "patch": patch})
+        for ws, items in self._memory.items():
+            for item in items:
+                if item["id"] == item_id:
+                    if action == "save":
+                        item["status"] = "saved"
+                        if isinstance(patch, dict):
+                            item["title"] = patch.get("title", item["title"])
+                            item["text"] = patch.get("text", item["text"])
+                            item["kind"] = patch.get("kind", item["kind"])
+                    else:
+                        item["status"] = "dismissed"
+                    self._emit_memory_changed(ws)
+                    return Response(id=id_, ok=True, result={}).to_line()
+        return _fail(id_, "memory.notFound", f"memory item {item_id} is not known").to_line()
 
     # --- T36: workspace CRUD, mirroring core/src/facade.rs ---
 
