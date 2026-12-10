@@ -164,7 +164,7 @@ def run_smoke(
 
         try:
             handshake = client.handshake(client="nexq-smoke")
-        except (FacadeError, TimeoutError, ConnectionError) as err:
+        except (FacadeError, TimeoutError, ConnectionError, KeyError, TypeError, ValueError) as err:
             raise SmokeFailure("handshake", str(err)) from err
         if handshake.protocol != PROTOCOL or handshake.server != SERVER_NAME:
             raise SmokeFailure(

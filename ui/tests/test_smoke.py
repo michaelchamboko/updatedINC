@@ -101,6 +101,21 @@ def test_failed_handshake_names_the_handshake_step(
     assert excinfo.value.step == "handshake"
 
 
+def test_malformed_handshake_names_the_handshake_step(
+    fake_sidecar: FakeSidecar, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def malformed(id_: object, params: dict[str, object]) -> str:
+        return Response(id=id_, ok=True, result={}).to_line()
+
+    monkeypatch.setattr(fake_sidecar, "_handshake", malformed)
+    holder: dict[str, FakeProcess] = {}
+
+    with pytest.raises(SmokeFailure) as excinfo:
+        run_smoke(["fake-nexq"], popen=_spawn_factory(fake_sidecar, holder), timeout=2.0)
+
+    assert excinfo.value.step == "handshake"
+
+
 def test_no_typed_event_names_the_event_step(
     fake_sidecar: FakeSidecar, monkeypatch: pytest.MonkeyPatch
 ) -> None:

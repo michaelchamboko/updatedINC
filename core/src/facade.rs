@@ -1624,6 +1624,7 @@ mod tests {
     const REQUEST_GOLDENS: &[&str] = &[
         "facade_request_handshake",
         "facade_request_ping",
+        "facade_request_shutdown",
         "facade_request_start_meeting",
         "facade_request_stop_meeting",
         "facade_request_meeting_status",
@@ -1635,6 +1636,7 @@ mod tests {
     const RESPONSE_GOLDENS: &[&str] = &[
         "facade_response_handshake",
         "facade_response_ping",
+        "facade_response_shutdown",
         "facade_response_start_meeting",
         "facade_response_stop_meeting",
         "facade_response_meeting_status_idle",
@@ -1715,6 +1717,20 @@ mod tests {
             .handle_line(&serde_json::to_string(&req).unwrap())
             .expect("ping answers");
         assert_eq!(parse(&out), golden, "ping response drifted from facade_response_ping.json");
+    }
+
+    #[test]
+    fn golden_shutdown_response_matches_handle_line() {
+        let golden = crate::contract::read("facade_response_shutdown");
+        let mut facade = Facade::new();
+        let req = crate::contract::read("facade_request_shutdown");
+        let out = facade
+            .handle_line(&serde_json::to_string(&req).unwrap())
+            .expect("shutdown answers");
+        assert_eq!(
+            parse(&out), golden,
+            "shutdown response drifted from facade_response_shutdown.json"
+        );
     }
 
     #[test]
