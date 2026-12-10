@@ -93,6 +93,91 @@ def test_meeting_status_matches_protocol_goldens(fake_sidecar: FakeSidecar) -> N
         assert active["meeting_id"] == started["meeting_id"]
 
 
+def test_workspaces_lists_created_and_hides_archived_by_default(
+    fake_sidecar: FakeSidecar,
+) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        listed = client.workspaces()
+        ids = [w["id"] for w in listed["workspaces"]]
+        assert ids == ["general"]
+
+        made = client.create_workspace("First")
+        first_id = made["workspace"]["id"]
+        client.create_workspace("Second")
+        listed = client.workspaces()
+        assert len(listed["workspaces"]) == 3
+        assert "general" in {w["id"] for w in listed["workspaces"]}
+        assert first_id in {w["id"] for w in listed["workspaces"]}
+
+        client.archive_workspace(first_id, True)
+        listed = client.workspaces()
+        assert len(listed["workspaces"]) == 2
+        assert all(not w["archived"] for w in listed["workspaces"])
+        listed = client.workspaces(include_archived=True)
+        assert any(w["id"] == first_id and w["archived"] for w in listed["workspaces"])
+
+
+def test_create_workspace_refuses_a_blank_name(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        with pytest.raises(FacadeError) as excinfo:
+            client.create_workspace("   ")
+        assert excinfo.value.code == "workspace.nameRequired"
+
+
+def test_update_workspace_renames_and_refuses_unknown(
+    fake_sidecar: FakeSidecar,
+) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        made = client.create_workspace("First")
+        wid = made["workspace"]["id"]
+        renamed = client.update_workspace(wid, name="Renamed")
+        assert renamed["workspace"]["name"] == "Renamed"
+        with pytest.raises(FacadeError) as excinfo:
+            client.update_workspace("nope", name="X")
+        assert excinfo.value.code == "workspace.gone"
+
+
+def test_archive_workspace_hides_and_refuses_general(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        made = client.create_workspace("First")
+        wid = made["workspace"]["id"]
+        client.archive_workspace(wid, True)
+        assert client.workspaces()["workspaces"][0]["id"] == "general"
+        with pytest.raises(FacadeError) as excinfo:
+            client.archive_workspace("general", True)
+        assert excinfo.value.code == "workspace.generalCantArchive"
+
+
+def test_delete_workspace_removes_and_refuses_while_meeting_active(
+    fake_sidecar: FakeSidecar,
+) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        made = client.create_workspace("First")
+        wid = made["workspace"]["id"]
+        client.create_workspace("Second")
+        # Deleting a workspace with no meeting in it works.
+        deleted = client.delete_workspace(wid)
+        assert deleted["deleted"] == 0
+        assert not any(w["id"] == wid for w in client.workspaces(include_archived=True)["workspaces"])
+
+        # A meeting active in a workspace blocks its deletion.
+        other = client.create_workspace("Other")
+        other_id = other["workspace"]["id"]
+        client.start_meeting(title="Sync", workspace_id=other_id)
+        with pytest.raises(FacadeError) as excinfo:
+            client.delete_workspace(other_id)
+        assert excinfo.value.code == "workspace.meetingRunning"
+        # The meeting's own workspace is still listed.
+        assert any(w["id"] == other_id for w in client.workspaces()["workspaces"])
+
+
+def test_delete_workspace_refuses_general(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        with pytest.raises(FacadeError) as excinfo:
+            client.delete_workspace("general", mode="delete")
+        assert excinfo.value.code == "workspace.generalCantDelete"
+
+
 def test_handshake_rejects_an_unsupported_protocol(fake_sidecar: FakeSidecar) -> None:
     with FacadeClient(fake_sidecar.port) as client:
         with pytest.raises(FacadeError) as excinfo:

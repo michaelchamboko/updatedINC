@@ -107,6 +107,30 @@ class FacadeClient:
         """Idle vs active Meeting; returns {meeting_id, state}."""
         return self.request("meeting_status")
 
+    def workspaces(self, include_archived: bool = False) -> Any:
+        """List workspaces; archived ones are hidden unless requested."""
+        return self.request("workspaces", {"include_archived": include_archived})
+
+    def create_workspace(self, name: str, **fields: Any) -> Any:
+        """Create a workspace; returns {"workspace": {...}}."""
+        params: dict[str, Any] = {"name": name}
+        params.update(fields)
+        return self.request("create_workspace", params)
+
+    def update_workspace(self, workspace_id: str, **fields: Any) -> Any:
+        """Change the fields present (a name change is the rename)."""
+        params: dict[str, Any] = {"id": workspace_id}
+        params.update(fields)
+        return self.request("update_workspace", params)
+
+    def archive_workspace(self, workspace_id: str, archived: bool) -> Any:
+        """Archive or restore a workspace; returns {"workspace": {...}}."""
+        return self.request("archive_workspace", {"id": workspace_id, "archived": archived})
+
+    def delete_workspace(self, workspace_id: str, mode: str = "move") -> Any:
+        """Delete a workspace explicitly; returns {"deleted": <meeting count>}."""
+        return self.request("delete_workspace", {"id": workspace_id, "mode": mode})
+
     def set_mute(self, side: str, muted: bool) -> Any:
         """Mute or unmute one stream (``you`` or ``them``); returns {side, muted}.
 

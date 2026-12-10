@@ -36,6 +36,18 @@ class FakeSidecar:
         self._meeting_title: str = ""
         self._meeting_workspace_id: str | None = None
         self._meeting_start_time: str = ""
+        # Workspaces (T36): "general" always exists and is never archived or deleted.
+        self._workspaces: dict[str, dict[str, Any]] = {
+            "general": {
+                "id": "general",
+                "name": "General",
+                "archived": False,
+                "is_default": True,
+            }
+        }
+        self._workspace_counter = 0
+        # Meeting ids filed in each workspace (for the delete guard and count).
+        self._meetings_by_workspace: dict[str, list[str]] = {}
         self._segment_counter = 0
         self._you_muted = False
         self._them_muted = False
@@ -318,6 +330,16 @@ class FakeSidecar:
             return self._ask(id_, params)
         if verb == "cancel_answer":
             return self._cancel_answer(id_, params)
+        if verb == "workspaces":
+            return self._workspaces_verb(id_, params)
+        if verb == "create_workspace":
+            return self._create_workspace(id_, params)
+        if verb == "update_workspace":
+            return self._update_workspace(id_, params)
+        if verb == "archive_workspace":
+            return self._archive_workspace(id_, params)
+        if verb == "delete_workspace":
+            return self._delete_workspace(id_, params)
         if verb == "":
             return _fail(id_, "bad_request", "missing verb").to_line()
         handler = self._handlers.get(verb)
@@ -342,6 +364,10 @@ class FakeSidecar:
         self._meeting_title = title
         self._meeting_workspace_id = workspace_id
         self._meeting_start_time = _now_rfc3339()
+        if workspace_id is not None and workspace_id in self._workspaces:
+            self._meetings_by_workspace.setdefault(workspace_id, []).append(
+                self._meeting_id
+            )
         self._emit_capture_start()
         return Response(
             id=id_,
@@ -365,10 +391,15 @@ class FakeSidecar:
                 f"meeting {asked} is not the active meeting",
             ).to_line()
         meeting_id = self._meeting_id
+        ws_id = self._meeting_workspace_id
         self._meeting_id = None
         self._meeting_title = ""
         self._meeting_workspace_id = None
         self._meeting_start_time = ""
+        if ws_id is not None:
+            listed = self._meetings_by_workspace.get(ws_id)
+            if listed is not None and meeting_id in listed:
+                listed.remove(meeting_id)
         self._emit_capture_stop()
         return Response(
             id=id_,
@@ -511,6 +542,87 @@ class FakeSidecar:
         return _fail(
             id_, "answer_not_found", f"answer {answer_id} is not in flight"
         ).to_line()
+
+    # --- T36: workspace CRUD, mirroring core/src/facade.rs ---
+
+    def _workspaces_verb(self, id_: Any, params: dict[str, Any]) -> str:
+        include_archived = params.get("include_archived")
+        if not isinstance(include_archived, bool):
+            include_archived = False
+        listed = [
+            ws
+            for ws in self._workspaces.values()
+            if include_archived or not ws["archived"]
+        ]
+        return Response(id=id_, ok=True, result={"workspaces": listed}).to_line()
+
+    def _create_workspace(self, id_: Any, params: dict[str, Any]) -> str:
+        name = params.get("name")
+        if not isinstance(name, str) or not name.strip():
+            return _fail(id_, "workspace.nameRequired", "Give the workspace a name.").to_line()
+        if len(name) > 80:
+            return _fail(id_, "workspace.nameTooLong", "Keep the name under 80 characters.").to_line()
+        wid = str(uuid.uuid4())
+        self._workspace_counter += 1
+        self._workspaces[wid] = {
+            "id": wid,
+            "name": name.strip(),
+            "archived": False,
+            "is_default": False,
+            "sort": self._workspace_counter,
+        }
+        self._meetings_by_workspace[wid] = []
+        return Response(id=id_, ok=True, result={"workspace": self._workspaces[wid]}).to_line()
+
+    def _update_workspace(self, id_: Any, params: dict[str, Any]) -> str:
+        wid = params.get("id")
+        if not isinstance(wid, str) or not wid:
+            return _fail(id_, "bad_request", "missing workspace id").to_line()
+        ws = self._workspaces.get(wid)
+        if ws is None:
+            return _fail(id_, "workspace.gone", "This workspace no longer exists.").to_line()
+        if "name" in params:
+            name = params["name"]
+            if not isinstance(name, str) or not name.strip():
+                return _fail(id_, "workspace.nameRequired", "Give the workspace a name.").to_line()
+            ws["name"] = name.strip()
+        if "archived" in params:
+            ws["archived"] = bool(params["archived"])
+        return Response(id=id_, ok=True, result={"workspace": ws}).to_line()
+
+    def _archive_workspace(self, id_: Any, params: dict[str, Any]) -> str:
+        wid = params.get("id")
+        if not isinstance(wid, str) or not wid:
+            return _fail(id_, "bad_request", "missing workspace id").to_line()
+        archived = params.get("archived")
+        if not isinstance(archived, bool):
+            return _fail(id_, "bad_request", "missing archived").to_line()
+        if wid == "general":
+            return _fail(id_, "workspace.generalCantArchive", "General can't be archived.").to_line()
+        ws = self._workspaces.get(wid)
+        if ws is None:
+            return _fail(id_, "workspace.gone", "This workspace no longer exists.").to_line()
+        ws["archived"] = archived
+        return Response(id=id_, ok=True, result={"workspace": ws}).to_line()
+
+    def _delete_workspace(self, id_: Any, params: dict[str, Any]) -> str:
+        wid = params.get("id")
+        if not isinstance(wid, str) or not wid:
+            return _fail(id_, "bad_request", "missing workspace id").to_line()
+        if wid == "general":
+            return _fail(id_, "workspace.generalCantDelete", "General can't be deleted.").to_line()
+        # A meeting active in this workspace blocks deletion.
+        if self._meeting_workspace_id == wid:
+            return _fail(
+                id_,
+                "workspace.meetingRunning",
+                f"A meeting is running in this workspace. End it first.",
+            ).to_line()
+        ws = self._workspaces.pop(wid, None)
+        if ws is None:
+            return _fail(id_, "workspace.gone", "This workspace no longer exists.").to_line()
+        deleted = len(self._meetings_by_workspace.pop(wid, []))
+        return Response(id=id_, ok=True, result={"deleted": deleted}).to_line()
 
     def _handshake(self, id_: Any, params: dict[str, Any]) -> str:
         asked = params.get("protocol")

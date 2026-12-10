@@ -1024,6 +1024,7 @@ pub fn run_headless() {
             app_state.db_problem = Some(problem);
         }
     }
+    let facade_db = app_state.database.clone();
     let models_dir = data_dir.join("models");
     app_state.model_manager = Some(std::sync::Arc::new(std::sync::Mutex::new(stt::local_engines::ModelManager::new(models_dir))));
     app_state.credentials = Some(std::sync::Arc::new(std::sync::Mutex::new(credentials::CredentialManager::new())));
@@ -1039,7 +1040,8 @@ pub fn run_headless() {
     // One connection at a time (the UI is the single client). Port goes to the
     // parent on stdout as one JSON line before we block on accept.
     match facade::FacadeTcp::bind_localhost() {
-        Ok(server) => {
+        Ok(mut server) => {
+            server.with_db(facade_db);
             server.report_port();
             log::info!("Facade listening on 127.0.0.1:{}", server.port());
             server.run();

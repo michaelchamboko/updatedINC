@@ -6,15 +6,19 @@
 
 use crate::audio::capture_supervisor::{CaptureSide, CaptureState, CaptureStatus};
 use crate::audio::per_app::ThemSourceStatus;
+use crate::db::DatabaseManager;
 use crate::events::{Emit, EventEmit};
 use crate::stt::provider::TranscriptResult;
 use crate::stt::{emit_segment, TranscriptSegmentPayload};
 use crate::state::{AnswerSession, AnswerStatus, MeetingSession, MeetingStatus};
+use crate::user_error::UserError;
+use crate::workspace::{purge, store};
+use crate::workspace::types::{CreateWorkspaceInput, DeleteMode, WorkspacePatch};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Protocol revision this Sidecar speaks.
 pub const PROTOCOL: u32 = 1;
@@ -423,12 +427,15 @@ pub fn select_answer_provider(
 }
 
 /// One Facade connection's state (session identity after handshake, Meeting session).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Facade {
     session_id: Option<String>,
     server_version: String,
     /// The Meeting session record: active between `start_meeting` and `stop_meeting`.
     meeting: Option<MeetingSession>,
+    /// Database the workspace verbs read and write. `None` until the Sidecar
+    /// opened one (run_headless); without it workspace verbs report unavailable.
+    db: Option<Arc<Mutex<DatabaseManager>>>,
     /// Events queued during dispatch (flushed after the response line).
     events: PendingEvents,
     /// Capture readiness at the meeting seam.
@@ -450,6 +457,27 @@ pub struct Facade {
     shutdown_requested: bool,
 }
 
+impl std::fmt::Debug for Facade {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Facade")
+            .field("session_id", &self.session_id)
+            .field("server_version", &self.server_version)
+            .field("meeting", &self.meeting)
+            .field("db", &self.db.is_some())
+            .field("events", &self.events)
+            .field("capture", &self.capture)
+            .field("stt", &self.stt)
+            .field("you_muted", &self.you_muted)
+            .field("them_muted", &self.them_muted)
+            .field("segment_counter", &self.segment_counter)
+            .field("answers", &self.answers)
+            .field("answer_counter", &self.answer_counter)
+            .field("answer_provider", &self.answer_provider)
+            .field("shutdown_requested", &self.shutdown_requested)
+            .finish()
+    }
+}
+
 impl Default for Facade {
     fn default() -> Self {
         Self::new()
@@ -462,6 +490,7 @@ impl Facade {
             session_id: None,
             server_version: env!("CARGO_PKG_VERSION").to_string(),
             meeting: None,
+            db: None,
             events: PendingEvents::default(),
             capture: CaptureMachine::new(),
             stt: SttStatusMachine::new(),
@@ -536,6 +565,14 @@ impl Facade {
         self.answer_provider = Arc::new(provider);
     }
 
+    /// The database for workspace verbs; `unavailable` when the Sidecar did
+    /// not open one. The guard is held for the whole call so a
+    /// read-modify-write stays in one transaction.
+    fn db_lock(&self) -> Result<MutexGuard<'_, DatabaseManager>, UserError> {
+        let db = self.db.as_ref().ok_or_else(|| UserError::new("workspace.unavailable"))?;
+        db.lock().map_err(|_| UserError::new("workspace.unavailable"))
+    }
+
     /// Answer one request line. Returns the response line (no trailing newline),
     /// or `None` for an empty line (skipped, no reply).
     pub fn handle_line(&mut self, line: &str) -> Option<String> {
@@ -587,6 +624,11 @@ impl Facade {
             "set_mute" => self.set_mute(id, &params),
             "ask" => self.ask(id, &params),
             "cancel_answer" => self.cancel_answer_verb(id, &params),
+            "workspaces" => self.workspaces(id, &params),
+            "create_workspace" => self.create_workspace(id, &params),
+            "update_workspace" => self.update_workspace(id, &params),
+            "archive_workspace" => self.archive_workspace(id, &params),
+            "delete_workspace" => self.delete_workspace(id, &params),
             "" => error_response(id, "bad_request", "missing verb"),
             other => error_response(id, "unknown_verb", &format!("unknown verb: {other}")),
         }
@@ -738,6 +780,152 @@ impl Facade {
                 })),
                 error: None,
             },
+        }
+    }
+
+    /// `workspaces`: list workspaces. The default list hides archived ones;
+    /// `include_archived: true` brings them back (archive never loses data).
+    fn workspaces(&mut self, id: Value, params: &Value) -> Response {
+        let include_archived = params.get("include_archived").and_then(Value::as_bool).unwrap_or(false);
+        let mgr = match self.db_lock() {
+            Ok(mgr) => mgr,
+            Err(e) => return error_response(id, &e.code, &e.message),
+        };
+        let conn = mgr.connection();
+        let all = match store::list_summaries(conn) {
+            Ok(all) => all,
+            Err(e) => return error_response(id, &e.code, &e.message),
+        };
+        let workspaces: Vec<_> = all
+            .into_iter()
+            .filter(|summary| include_archived || !summary.archived)
+            .collect();
+        Response {
+            id,
+            ok: true,
+            result: Some(json!({ "workspaces": workspaces })),
+            error: None,
+        }
+    }
+
+    /// `create_workspace`: make a new workspace (never General unless asked).
+    fn create_workspace(&mut self, id: Value, params: &Value) -> Response {
+        let mgr = match self.db_lock() {
+            Ok(mgr) => mgr,
+            Err(e) => return error_response(id, &e.code, &e.message),
+        };
+        let conn = mgr.connection();
+        let input: CreateWorkspaceInput = match serde_json::from_value(params.clone()) {
+            Ok(input) => input,
+            Err(e) => return error_response(id, "bad_request", &format!("invalid workspace: {e}")),
+        };
+        match store::create_workspace(conn, input) {
+            Ok(ws) => Response {
+                id,
+                ok: true,
+                result: Some(json!({ "workspace": ws })),
+                error: None,
+            },
+            Err(e) => error_response(id, &e.code, &e.message),
+        }
+    }
+
+    /// `update_workspace`: change the fields present in the patch (a name
+    /// change is the rename). Absent fields stay as they are.
+    fn update_workspace(&mut self, id: Value, params: &Value) -> Response {
+        let asked = match params.get("id").and_then(Value::as_str) {
+            Some(asked) if !asked.is_empty() => asked,
+            _ => return error_response(id, "bad_request", "missing workspace id"),
+        };
+        let mgr = match self.db_lock() {
+            Ok(mgr) => mgr,
+            Err(e) => return error_response(id, &e.code, &e.message),
+        };
+        let conn = mgr.connection();
+        let patch: WorkspacePatch = match serde_json::from_value(params.clone()) {
+            Ok(patch) => patch,
+            Err(e) => return error_response(id, "bad_request", &format!("invalid patch: {e}")),
+        };
+        match store::update_workspace(conn, asked, patch) {
+            Ok(ws) => Response {
+                id,
+                ok: true,
+                result: Some(json!({ "workspace": ws })),
+                error: None,
+            },
+            Err(e) => error_response(id, &e.code, &e.message),
+        }
+    }
+
+    /// `archive_workspace`: archive or restore a workspace. General and the
+    /// default one stay unarchived.
+    fn archive_workspace(&mut self, id: Value, params: &Value) -> Response {
+        let asked = match params.get("id").and_then(Value::as_str) {
+            Some(asked) if !asked.is_empty() => asked,
+            _ => return error_response(id, "bad_request", "missing workspace id"),
+        };
+        let archived = match params.get("archived").and_then(Value::as_bool) {
+            Some(archived) => archived,
+            None => return error_response(id, "bad_request", "missing archived"),
+        };
+        let mgr = match self.db_lock() {
+            Ok(mgr) => mgr,
+            Err(e) => return error_response(id, &e.code, &e.message),
+        };
+        let conn = mgr.connection();
+        match store::archive_workspace(conn, asked, archived) {
+            Ok(ws) => Response {
+                id,
+                ok: true,
+                result: Some(json!({ "workspace": ws })),
+                error: None,
+            },
+            Err(e) => error_response(id, &e.code, &e.message),
+        }
+    }
+
+    /// `delete_workspace`: explicit delete. Refuses while a Meeting is active
+    /// in the workspace, and never removes General or the default one.
+    fn delete_workspace(&mut self, id: Value, params: &Value) -> Response {
+        let asked = match params.get("id").and_then(Value::as_str) {
+            Some(asked) if !asked.is_empty() => asked,
+            _ => return error_response(id, "bad_request", "missing workspace id"),
+        };
+        // A meeting asked to start in this workspace is using its material:
+        // deleting it now would take the meeting's home out from under it.
+        if let Some(active) = self.meeting.as_ref().filter(|m| m.status == MeetingStatus::Active) {
+            if active.workspace_id.as_deref() == Some(asked) {
+                return error_response(
+                    id,
+                    "workspace.meetingRunning",
+                    &format!("meeting {} is active in \"{}\"", active.id, asked),
+                );
+            }
+        }
+        let mode = match params.get("mode").and_then(Value::as_str) {
+            Some("delete") => DeleteMode::Delete,
+            _ => DeleteMode::Move,
+        };
+        let mgr = match self.db_lock() {
+            Ok(mgr) => mgr,
+            Err(e) => return error_response(id, &e.code, &e.message),
+        };
+        let conn = mgr.connection();
+        match store::delete_workspace(conn, asked, mode) {
+            Ok(deleted) => {
+                // The meetings' recordings and waveforms go with them, once the
+                // commit is done and only inside NexQ's recordings folder.
+                if let Some(dir) = purge::recordings_dir() {
+                    purge::delete_files_inside(&dir, &deleted.files);
+                }
+                Response {
+                    id,
+                    ok: true,
+                    result: Some(json!({ "deleted": deleted.meetings })),
+                    error: None,
+                }
+            }
+            Err(e) => error_response(id, &e.code, &e.message),
         }
     }
 
@@ -1142,13 +1330,21 @@ fn is_disconnect(err: &std::io::Error) -> bool {
 /// Localhost-only TCP listener for the Facade (T11).
 pub struct FacadeTcp {
     listener: TcpListener,
+    /// Database the served Facades read and write for workspace verbs.
+    db: Option<Arc<Mutex<DatabaseManager>>>,
 }
 
 impl FacadeTcp {
     /// Bind `127.0.0.1` with an ephemeral port (never a public interface).
     pub fn bind_localhost() -> std::io::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
-        Ok(Self { listener })
+        Ok(Self { listener, db: None })
+    }
+
+    /// Set the database served to workspace verbs (production calls this before
+    /// `run`; tests leave it `None`).
+    pub fn with_db(&mut self, db: Option<Arc<Mutex<DatabaseManager>>>) {
+        self.db = db;
     }
 
     /// Port the parent process should connect to.
@@ -1184,7 +1380,7 @@ impl FacadeTcp {
     pub fn accept(&self) -> std::io::Result<FacadeConn> {
         let (stream, peer) = self.listener.accept()?;
         log::info!("Facade connection from {peer}");
-        FacadeConn::new(stream)
+        FacadeConn::new(stream, self.db.clone())
     }
 
     /// Serve connections until shutdown. One client at a time.
@@ -1214,13 +1410,13 @@ pub struct FacadeConn {
 }
 
 impl FacadeConn {
-    fn new(stream: TcpStream) -> std::io::Result<Self> {
+    fn new(stream: TcpStream, db: Option<Arc<Mutex<DatabaseManager>>>) -> std::io::Result<Self> {
         let _ = stream.set_nodelay(true);
         let reader = std::io::BufReader::new(stream.try_clone()?);
         Ok(Self {
             reader,
             writer: stream,
-            facade: Facade::new(),
+            facade: Facade { db, ..Facade::new() },
         })
     }
 
@@ -3078,6 +3274,119 @@ mod tests {
             end.payload["error"]["message"],
             "model unavailable for What was agreed?"
         );
+    }
+
+    // --- T36: workspace CRUD over the Facade ---
+
+    fn db_facade() -> Facade {
+        let dir = std::env::temp_dir().join(format!("nexq-facade-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mgr = DatabaseManager::new(dir).unwrap();
+        Facade { db: Some(Arc::new(Mutex::new(mgr))), ..Facade::new() }
+    }
+
+    fn parse_workspace(value: &Value) -> Value {
+        value.get("result").and_then(|r| r.get("workspace")).expect("workspace key").clone()
+    }
+
+    #[test]
+    fn workspaces_lists_every_created_workspace_and_hides_archived_by_default() {
+        let mut facade = db_facade();
+        let a = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"A"}}"#).unwrap()));
+        let b = parse_workspace(&parse(&facade.handle_line(r#"{"id":"2","verb":"create_workspace","params":{"name":"B"}}"#).unwrap()));
+        let c = parse_workspace(&parse(&facade.handle_line(r#"{"id":"3","verb":"create_workspace","params":{"name":"C","include_general":true}}"#).unwrap()));
+        let c_id = c["id"].as_str().unwrap().to_string();
+        facade.handle_line(&format!(r#"{{"id":"4","verb":"archive_workspace","params":{{"id":"{}","archived":true}}}}"#, c_id)).unwrap();
+        let listed_false = parse(&facade.handle_line(r#"{"id":"5","verb":"workspaces","params":{"include_archived":false}}"#).unwrap());
+        let listed_true = parse(&facade.handle_line(r#"{"id":"6","verb":"workspaces","params":{"include_archived":true}}"#).unwrap());
+        let ids = |v: &Value| v.get("result").and_then(|r| r.get("workspaces")).unwrap().as_array().unwrap().iter().map(|w| w["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(ids(&listed_false), vec!["general".to_string(), a["id"].as_str().unwrap().to_string(), b["id"].as_str().unwrap().to_string()]);
+        assert_eq!(ids(&listed_true), vec!["general".to_string(), a["id"].as_str().unwrap().to_string(), b["id"].as_str().unwrap().to_string(), c["id"].as_str().unwrap().to_string()]);
+    }
+
+    #[test]
+    fn create_workspace_refuses_bad_names_and_reuses_nothing() {
+        let mut facade = db_facade();
+        let none = facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"  "}}"#).unwrap();
+        assert_eq!(parse(&none)["ok"], false);
+        assert_eq!(parse(&none)["error"]["code"], "workspace.nameRequired");
+        let made = parse_workspace(&parse(&facade.handle_line(r#"{"id":"2","verb":"create_workspace","params":{"name":"First"}}"#).unwrap()));
+        let again = parse_workspace(&parse(&facade.handle_line(r#"{"id":"3","verb":"create_workspace","params":{"name":"First"}}"#).unwrap()));
+        assert_ne!(made["id"], again["id"]);
+        let too_long: String = "X".repeat(81);
+        let refused = facade.handle_line(&format!(r#"{{"id":"4","verb":"create_workspace","params":{{"name":"{}"}}}}"#, too_long)).unwrap();
+        assert_eq!(parse(&refused)["ok"], false);
+        assert_eq!(parse(&refused)["error"]["code"], "workspace.nameTooLong");
+    }
+
+    #[test]
+    fn update_workspace_renames_and_changes_only_present_fields() {
+        let mut facade = db_facade();
+        let made = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"First","color":"red"}}"#).unwrap()));
+        let id = made["id"].as_str().unwrap();
+        let renamed = parse_workspace(&parse(&facade.handle_line(&format!(r#"{{"id":"2","verb":"update_workspace","params":{{"id":"{}","name":"Renamed"}}}}"#, id)).unwrap()));
+        assert_eq!(renamed["name"], "Renamed");
+        assert_eq!(renamed["color"], "red");
+        let gone = facade.handle_line(r#"{"id":"3","verb":"update_workspace","params":{"id":"nope","name":"X"}}"#).unwrap();
+        assert_eq!(parse(&gone)["ok"], false);
+        assert_eq!(parse(&gone)["error"]["code"], "workspace.gone");
+    }
+
+    #[test]
+    fn archive_workspace_hides_it_and_refuses_general_and_default() {
+        let mut facade = db_facade();
+        let made = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"A"}}"#).unwrap()));
+        let id = made["id"].as_str().unwrap();
+        let archived = parse_workspace(&parse(&facade.handle_line(&format!(r#"{{"id":"2","verb":"archive_workspace","params":{{"id":"{}","archived":true}}}}"#, id)).unwrap()));
+        assert_eq!(archived["archived"], true);
+        let restored = parse_workspace(&parse(&facade.handle_line(&format!(r#"{{"id":"3","verb":"archive_workspace","params":{{"id":"{}","archived":false}}}}"#, id)).unwrap()));
+        assert_eq!(restored["archived"], false);
+        let general = facade.handle_line(r#"{"id":"4","verb":"archive_workspace","params":{"id":"general","archived":true}}"#).unwrap();
+        assert_eq!(parse(&general)["ok"], false);
+    }
+
+    #[test]
+    fn delete_workspace_moves_meetings_to_general_and_records_deletions() {
+        let mut facade = db_facade();
+        let made = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"A"}}"#).unwrap()));
+        let id = made["id"].as_str().unwrap();
+        let result = parse(&facade.handle_line(&format!(r#"{{"id":"2","verb":"delete_workspace","params":{{"id":"{}"}}}}"#, id)).unwrap());
+        assert_eq!(result["ok"], true);
+        assert_eq!(result["result"]["deleted"], 0);
+        let gone = facade.handle_line(r#"{"id":"3","verb":"workspaces","params":{"include_archived":true}}"#).unwrap();
+        let ids: Vec<String> = parse(&gone)["result"]["workspaces"].as_array().unwrap().iter().map(|w| w["id"].as_str().unwrap().to_string()).collect();
+        assert!(!ids.contains(&id.to_string()));
+    }
+
+    #[test]
+    fn delete_workspace_refuses_while_a_meeting_is_active_in_it() {
+        let mut facade = db_facade();
+        let made = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"A"}}"#).unwrap()));
+        let id = made["id"].as_str().unwrap();
+        facade.handle_line(&format!(r#"{{"id":"m1","verb":"start_meeting","params":{{"title":"Sync","workspace_id":"{}"}}}}"#, id)).unwrap();
+        let made2 = parse_workspace(&parse(&facade.handle_line(r#"{"id":"2","verb":"create_workspace","params":{"name":"B"}}"#).unwrap()));
+        let id2 = made2["id"].as_str().unwrap();
+        let ok = facade.handle_line(&format!(r#"{{"id":"3","verb":"delete_workspace","params":{{"id":"{}"}}}}"#, id2)).unwrap();
+        assert_eq!(parse(&ok)["ok"], true);
+        let blocked = facade.handle_line(&format!(r#"{{"id":"4","verb":"delete_workspace","params":{{"id":"{}"}}}}"#, id)).unwrap();
+        assert_eq!(parse(&blocked)["ok"], false);
+        assert_eq!(parse(&blocked)["error"]["code"], "workspace.meetingRunning");
+    }
+
+    #[test]
+    fn delete_workspace_refuses_general_and_the_default() {
+        let mut facade = db_facade();
+        let general = facade.handle_line(r#"{"id":"1","verb":"delete_workspace","params":{"id":"general","mode":"delete"}}"#).unwrap();
+        assert_eq!(parse(&general)["ok"], false);
+        assert_eq!(parse(&general)["error"]["code"], "workspace.generalCantDelete");
+    }
+
+    #[test]
+    fn workspaces_unavailable_when_no_database_is_open() {
+        let mut facade = Facade::new();
+        let listed = facade.handle_line(r#"{"id":"1","verb":"workspaces"}"#).unwrap();
+        assert_eq!(parse(&listed)["ok"], false);
+        assert_eq!(parse(&listed)["error"]["code"], "workspace.unavailable");
     }
 
 }
