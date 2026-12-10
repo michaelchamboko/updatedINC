@@ -7,6 +7,7 @@
       "code": "provider_failed",
       "message": "stub provider is not configured"
     },
-    "text": null
+    "text": null,
+    "sources": []
   }
 }

@@ -48,6 +48,8 @@ class AnswerState:
     """empty | streaming | final | error | cancelled."""
     error: ErrorBody | None
     """Provider failure body when status is ``error``, else None."""
+    sources: list
+    """Source references the answer drew on, empty when none are available."""
 
 
 class AnswerView(QWidget):
@@ -63,13 +65,18 @@ class AnswerView(QWidget):
         self._text = ""
         self._status = STATUS_EMPTY
         self._error: ErrorBody | None = None
+        self._sources: list = []
 
         self._body = QLabel("", self)
         self._body.setObjectName("answerText")
         self._body.setWordWrap(True)
+        self._sources_label = QLabel("", self)
+        self._sources_label.setObjectName("answerSources")
+        self._sources_label.setWordWrap(True)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._body)
+        layout.addWidget(self._sources_label)
         self._apply_style()
         self._token_applied.connect(self._apply_token)
         self._end_applied.connect(self._apply_end)
@@ -89,6 +96,7 @@ class AnswerView(QWidget):
             text=self._text,
             status=self._status,
             error=self._error,
+            sources=list(self._sources),
         )
 
     def _apply_token(self, token: AnswerToken) -> None:
@@ -100,9 +108,11 @@ class AnswerView(QWidget):
             # A new ask supersedes whatever the pane shows.
             self._answer_id = token.answer_id
             self._text = token.token
+            self._sources = []
         self._status = STATUS_STREAMING
         self._error = None
         self._body.setText(self._text)
+        self._sources_label.setText("")
         self._apply_style()
 
     def _apply_end(self, end: AnswerEnd) -> None:
@@ -118,6 +128,12 @@ class AnswerView(QWidget):
         else:
             self._text = end.text or ""
             self._status = STATUS_FINAL
+        self._sources = list(end.sources)
+        if self._sources:
+            titles = [str(source.get("title", "")) for source in self._sources if source.get("title")]
+            self._sources_label.setText("Sources: " + " · ".join(titles))
+        else:
+            self._sources_label.setText("")
         self._body.setText(self._text)
         self._apply_style()
 

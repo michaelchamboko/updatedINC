@@ -220,6 +220,8 @@ class AnswerEnd:
     """Full answer text on success; None on error or cancel."""
     error: ErrorBody | None
     """Provider failure (``code`` / ``message``) when the stream failed."""
+    sources: list[dict]
+    """Source references the answer drew on, empty when none are available."""
 
     @classmethod
     def from_value(cls, value: dict[str, Any]) -> AnswerEnd:
@@ -231,6 +233,7 @@ class AnswerEnd:
             error=ErrorBody(code=str(error["code"]), message=str(error["message"]))
             if isinstance(error, dict)
             else None,
+            sources=list(value.get("sources") or []),
         )
 
 

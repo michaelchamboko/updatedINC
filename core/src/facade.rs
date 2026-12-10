@@ -12,7 +12,7 @@ use crate::events::{Emit, EventEmit};
 use crate::sources::config::PersonalSourcesConfig;
 use crate::stt::provider::TranscriptResult;
 use crate::stt::{emit_segment, TranscriptSegmentPayload};
-use crate::state::{AnswerSession, AnswerStatus, MeetingSession, MeetingStatus};
+use crate::state::{AnswerSession, AnswerSource, AnswerStatus, MeetingSession, MeetingStatus};
 use crate::user_error::UserError;
 use crate::workspace::{documents, purge, store};
 use crate::workspace::library::{self, LibrarySnapshot};
@@ -1408,12 +1408,16 @@ impl Facade {
         let provider = Arc::clone(&self.answer_provider);
         match provider.answer(&request) {
             Ok(text) => {
+                // Source references for the answer, scoped to the workspace.
+                // Out-of-library questions yield none: answers never invent sources.
+                let sources = self.answer_sources(workspace_id.as_deref(), question);
                 self.answers.push(AnswerSession::streaming(
                     answer_id.clone(),
                     question.to_string(),
                     meeting_id,
                     workspace_id,
                     text,
+                    sources,
                 ));
             }
             Err(message) => {
@@ -1432,6 +1436,35 @@ impl Facade {
             result: Some(json!({ "answer_id": answer_id })),
             error: None,
         }
+    }
+
+    /// Return the workspace's indexed passages that match `question`, as source
+    /// references for this answer. Empty when there is no workspace, no database
+    /// open, or no matching material — out-of-library questions never invent
+    /// sources, and results never leave the workspace (`search_workspace` is
+    /// workspace-scoped).
+    fn answer_sources(&self, workspace_id: Option<&str>, question: &str) -> Vec<AnswerSource> {
+        let Some(workspace_id) = workspace_id else {
+            return Vec::new();
+        };
+        let Some(db) = &self.db else {
+            return Vec::new();
+        };
+        let Ok(db) = db.lock() else {
+            return Vec::new();
+        };
+        let Ok(passages) = ops::search_workspace(db.connection(), workspace_id, question, None, 5) else {
+            return Vec::new();
+        };
+        passages
+            .into_iter()
+            .map(|p| AnswerSource {
+                kind: p.kind,
+                ref_id: p.ref_id,
+                title: p.title,
+                snippet: p.snippet,
+            })
+            .collect()
     }
 
     /// `cancel_answer`: stop an in-flight answer stream. After cancel no more
@@ -1464,13 +1497,8 @@ impl Facade {
             return false;
         }
         session.status = AnswerStatus::Cancelled;
-        emit_answer_end(
-            &self.events,
-            answer_id,
-            true,
-            None,
-            None,
-        );
+        let sources = session.sources.clone();
+        emit_answer_end(&self.events, answer_id, true, None, None, &sources);
         true
     }
 
@@ -1486,18 +1514,20 @@ impl Facade {
             AnswerStatus::Streaming => {
                 let id = session.id.clone();
                 let text = session.text.clone();
+                let sources = session.sources.clone();
                 session.status = AnswerStatus::Done;
                 for token in chunk_answer_text(&text) {
                     emit_answer_token(&self.events, &id, &token);
                 }
-                emit_answer_end(&self.events, &id, false, Some(text.as_str()), None);
+                emit_answer_end(&self.events, &id, false, Some(text.as_str()), None, &sources);
                 true
             }
             AnswerStatus::Failed => {
                 let id = session.id.clone();
                 let error = session.error.clone().unwrap_or_default();
+                let sources = session.sources.clone();
                 session.status = AnswerStatus::Done;
-                emit_answer_end(&self.events, &id, false, None, Some(error.as_str()));
+                emit_answer_end(&self.events, &id, false, None, Some(error.as_str()), &sources);
                 true
             }
             AnswerStatus::Done | AnswerStatus::Cancelled => false,
@@ -1590,6 +1620,7 @@ fn emit_answer_end(
     cancelled: bool,
     text: Option<&str>,
     error: Option<&str>,
+    sources: &[AnswerSource],
 ) {
     let error_body = error.map(|message| json!({ "code": "provider_failed", "message": message }));
     bus.emit_value(
@@ -1599,6 +1630,7 @@ fn emit_answer_end(
             "cancelled": cancelled,
             "error": error_body,
             "text": text,
+            "sources": sources,
         }),
     );
 }
@@ -3559,7 +3591,7 @@ mod tests {
         let golden = crate::contract::read("facade_event_answer_end");
         let facade = Facade::new();
         let events = facade.events.clone();
-        emit_answer_end(&events, "ans-1", false, Some("It was agreed to cap the budget."), None);
+        emit_answer_end(&events, "ans-1", false, Some("It was agreed to cap the budget."), None, &[]);
         let events = facade.take_events();
         assert_eq!(events.len(), 1);
         let emitted = serde_json::to_value(&events[0]).unwrap();
@@ -3574,7 +3606,7 @@ mod tests {
         let golden = crate::contract::read("facade_event_answer_end_error");
         let facade = Facade::new();
         let events = facade.events.clone();
-        emit_answer_end(&events, "ans-1", false, None, Some("stub provider is not configured"));
+        emit_answer_end(&events, "ans-1", false, None, Some("stub provider is not configured"), &[]);
         let events = facade.take_events();
         assert_eq!(events.len(), 1);
         let emitted = serde_json::to_value(&events[0]).unwrap();
@@ -4084,4 +4116,73 @@ mod tests {
         assert_eq!(no_id["error"]["code"], "bad_request");
     }
 
+    // --- T40: answers cite their sources ---
+
+    /// File a note in `workspace_id` and record a matching search passage;
+    /// returns the document's id (the passage ref_id).
+    fn insert_passage(facade: &mut Facade, workspace_id: &str, title: &str, text: &str) -> String {
+        let doc_id = parse(&facade.handle_line(&format!(
+            r#"{{"id":"1","verb":"add_workspace_text","params":{{"id":"{}","title":"{}","markdown":"{}"}}}}"#,
+            workspace_id, title, text
+        )).unwrap())["result"]["id"].as_str().unwrap().to_string();
+        let db = facade.db.as_ref().unwrap().lock().unwrap();
+        let conn = db.connection();
+        conn.execute(
+            "INSERT INTO search_passages(kind, ref_id, title, text, cjk) VALUES ('document',?1,?2,?3,0)",
+            rusqlite::params![&doc_id, title, text],
+        ).unwrap();
+        doc_id
+    }
+
+    fn ask_end_sources(facade: &mut Facade, workspace_id: &str, question: &str) -> Value {
+        let out = parse(&facade.handle_line(&format!(
+            r#"{{"id":"2","verb":"ask","params":{{"question":"{}","workspace_id":"{}"}}}}"#,
+            question, workspace_id
+        )).unwrap());
+        assert_eq!(out["ok"], true);
+        let answer_id = out["result"]["answer_id"].as_str().unwrap().to_string();
+        assert!(facade.stream_answer(&answer_id), "failed session still streams an end");
+        let events = facade.take_events();
+        let ends: Vec<_> = events.iter().filter(|e| e.event == "answer_end").collect();
+        assert_eq!(ends.len(), 1, "exactly one end event");
+        ends[0].payload.clone()
+    }
+
+    #[test]
+    fn ask_end_includes_sources_when_the_workspace_has_matching_passages() {
+        let mut facade = lib_facade();
+        let w1 = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"One"}}"#).unwrap()))["id"].as_str().unwrap().to_string();
+        let d1 = insert_passage(&mut facade, &w1, "Pricing", "zebracanary pricing plan");
+
+        let end = ask_end_sources(&mut facade, &w1, "pricing");
+        let sources = end.get("sources").and_then(Value::as_array).expect("sources is an array");
+        assert!(!sources.is_empty(), "the answer cites the matching library passage");
+        let cited = sources.iter().find(|s| s.get("ref_id").and_then(Value::as_str) == Some(&d1)).expect("the passage is cited");
+        assert_eq!(cited.get("title").and_then(Value::as_str), Some("Pricing"));
+        assert!(cited.get("snippet").and_then(Value::as_str).unwrap().contains("pricing"));
+    }
+
+    #[test]
+    fn ask_end_has_empty_sources_for_an_out_of_library_question() {
+        let mut facade = lib_facade();
+        let w1 = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"One"}}"#).unwrap()))["id"].as_str().unwrap().to_string();
+
+        let end = ask_end_sources(&mut facade, &w1, "pricing");
+        let sources = end.get("sources").and_then(Value::as_array).expect("sources is an array");
+        assert!(sources.is_empty(), "out-of-library questions do not invent sources");
+    }
+
+    #[test]
+    fn ask_sources_do_not_leak_into_another_workspace() {
+        let mut facade = lib_facade();
+        let w1 = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"One"}}"#).unwrap()))["id"].as_str().unwrap().to_string();
+        let w2 = parse_workspace(&parse(&facade.handle_line(r#"{"id":"2","verb":"create_workspace","params":{"name":"Two"}}"#).unwrap()))["id"].as_str().unwrap().to_string();
+        insert_passage(&mut facade, &w1, "Pricing", "zebracanary pricing plan");
+
+        let end = ask_end_sources(&mut facade, &w2, "pricing");
+        let sources = end.get("sources").and_then(Value::as_array).expect("sources is an array");
+        assert!(sources.is_empty(), "workspace isolation still holds under retrieval");
+    }
+
 }
+

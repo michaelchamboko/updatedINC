@@ -24,6 +24,8 @@ use crate::stt::provider::DualPassConfig;
 use crate::stt::STTRouter;
 use std::sync::RwLock;
 
+use serde::{Deserialize, Serialize};
+
 /// The one `AppState` after startup, for code that has no Tauri handle.
 static SHARED: std::sync::OnceLock<std::sync::Arc<AppState>> = std::sync::OnceLock::new();
 
@@ -286,6 +288,17 @@ pub enum AnswerStatus {
     Failed,
 }
 
+/// One source an answer drew on: a library document, a transcript segment,
+/// or another workspace-scoped passage. Empty when the answer used nothing
+/// from the library — answers never invent sources.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnswerSource {
+    pub kind: String,
+    pub ref_id: String,
+    pub title: String,
+    pub snippet: String,
+}
+
 /// An answer session record: one `ask` → one session. The id is what
 /// `answer_token` / `answer_end` events will carry (T22 streams from this).
 #[derive(Debug, Clone, PartialEq)]
@@ -299,18 +312,23 @@ pub struct AnswerSession {
     pub status: AnswerStatus,
     /// Answer text from the provider seam (stub in T21/T22).
     pub text: String,
+    /// Source references the answer drew on, scoped to the workspace.
+    /// Empty for out-of-library questions.
+    pub sources: Vec<AnswerSource>,
     /// Provider failure message when [`AnswerStatus::Failed`].
     pub error: Option<String>,
 }
 
 impl AnswerSession {
-    /// A streaming session with its id, question, scope, and answer text.
+    /// A streaming session with its id, question, scope, answer text, and the
+    /// source references it drew on (empty when none are available).
     pub fn streaming(
         id: impl Into<String>,
         question: impl Into<String>,
         meeting_id: Option<String>,
         workspace_id: Option<String>,
         text: impl Into<String>,
+        sources: Vec<AnswerSource>,
     ) -> Self {
         Self {
             id: id.into(),
@@ -319,6 +337,7 @@ impl AnswerSession {
             workspace_id,
             status: AnswerStatus::Streaming,
             text: text.into(),
+            sources,
             error: None,
         }
     }
@@ -338,6 +357,7 @@ impl AnswerSession {
             workspace_id,
             status: AnswerStatus::Failed,
             text: String::new(),
+            sources: Vec::new(),
             error: Some(error.into()),
         }
     }

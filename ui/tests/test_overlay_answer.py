@@ -29,8 +29,15 @@ def _end(
     text: str | None = None,
     cancelled: bool = False,
     error: ErrorBody | None = None,
+    sources: list | None = None,
 ) -> AnswerEnd:
-    return AnswerEnd(answer_id=answer_id, cancelled=cancelled, text=text, error=error)
+    return AnswerEnd(
+        answer_id=answer_id,
+        cancelled=cancelled,
+        text=text,
+        error=error,
+        sources=sources or [],
+    )
 
 
 def _wait_status(link: SidecarLink, expected: str, timeout: float = 2.0) -> None:
@@ -116,6 +123,28 @@ def test_final_answer_replaces_the_in_progress_text(qapp) -> None:  # noqa: ANN0
     assert state.text == "It was agreed to cap the budget."
     assert state.status == STATUS_FINAL
     assert state.error is None
+
+
+def test_end_sources_are_shown_in_the_pane(qapp) -> None:  # noqa: ANN001
+    view = AnswerView()
+    view.report_end(
+        _end(
+            "ans-1",
+            text="It was agreed to cap the budget.",
+            sources=[
+                {"kind": "document", "ref_id": "d1", "title": "Pricing", "snippet": "zebracanary pricing plan"},
+                {"kind": "transcript", "ref_id": "m1", "title": "Budget call", "snippet": "the budget was agreed"},
+            ],
+        )
+    )
+    qapp.processEvents()
+    state = view.state()
+    assert state.status == STATUS_FINAL
+    assert [source["title"] for source in state.sources] == ["Pricing", "Budget call"]
+    assert state.sources[0]["snippet"] == "zebracanary pricing plan"
+    label = view._sources_label.text()
+    assert "Pricing" in label
+    assert "Budget call" in label
 
 
 def test_cancelled_end_clears_the_partial(qapp) -> None:  # noqa: ANN001
