@@ -355,4 +355,41 @@ mod tests {
         assert_eq!(list_workspace_meetings(&conn, &a, Some("two"), 50, 0).unwrap().meetings.len(), 0);
         assert_eq!(list_workspace_meetings(&conn, "general", None, 50, 0).unwrap().meetings.len(), 1);
     }
+
+    #[test]
+    fn a_meeting_is_bound_to_exactly_one_workspace_and_listed_only_there() {
+        let conn = memory_db();
+        let a = new_ws(&conn, "A", false, false);
+        let b = new_ws(&conn, "B", false, false);
+        let m_a = create_meeting_in(&conn, "In A", Some(&a)).unwrap();
+        let m_b = create_meeting_in(&conn, "In B", Some(&b)).unwrap();
+        // each meeting is filed in exactly one workspace: its home
+        assert_eq!(m_a.workspace_id, a);
+        assert_eq!(m_b.workspace_id, b);
+        assert_eq!(home_of(&conn, &m_a.id).unwrap().unwrap(), a);
+        assert_eq!(home_of(&conn, &m_b.id).unwrap().unwrap(), b);
+        // each workspace lists only its own meeting; a meeting is never listed in two workspaces
+        let page_a = list_workspace_meetings(&conn, &a, None, 50, 0).unwrap();
+        let page_b = list_workspace_meetings(&conn, &b, None, 50, 0).unwrap();
+        let ids_a: Vec<_> = page_a.meetings.iter().map(|m| m.id.as_str()).collect();
+        let ids_b: Vec<_> = page_b.meetings.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids_a, vec![m_a.id.as_str()]);
+        assert_eq!(ids_b, vec![m_b.id.as_str()]);
+        assert!(!ids_a.contains(&m_b.id.as_str()));
+        assert!(!ids_b.contains(&m_a.id.as_str()));
+    }
+
+    #[test]
+    fn a_meetings_answer_scope_excludes_workspaces_it_does_not_borrow() {
+        let conn = memory_db();
+        let a = new_ws(&conn, "A", false, false);
+        let b = new_ws(&conn, "B", false, false);
+        // b holds material that m never borrows, so it must never reach m's answer context
+        file(&conn, &b, "document", "doc-b");
+        meeting(&conn, "m", &a);
+        let scope = get_meeting_scope(&conn, "m").unwrap();
+        assert_eq!(scope.home, a);
+        assert!(scope.borrowed.is_empty());
+        assert_eq!(scope.effective, vec![a]);
+    }
 }
