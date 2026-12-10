@@ -56,6 +56,9 @@ class FakeSidecar:
         self._sources: dict[str, list[str]] = {"folder": ["f1"], "server": []}
         # Workspaces rescanned on demand (T38).
         self._rescanned: list[str] = []
+        # Library snippets (T39): id -> {id, workspace_id, title, markdown}.
+        self._snippets: dict[str, dict[str, Any]] = {}
+        self._snippet_workspaces: dict[str, list[str]] = {}
         self._segment_counter = 0
         self._you_muted = False
         self._them_muted = False
@@ -362,6 +365,14 @@ class FakeSidecar:
             return self._get_index_status(id_, params)
         if verb == "rescan_workspace":
             return self._rescan_workspace(id_, params)
+        if verb == "search":
+            return self._search(id_, params)
+        if verb == "add_workspace_text":
+            return self._add_workspace_text(id_, params)
+        if verb == "update_workspace_note":
+            return self._update_workspace_note(id_, params)
+        if verb == "get_workspace_note":
+            return self._get_workspace_note(id_, params)
         if verb == "":
             return _fail(id_, "bad_request", "missing verb").to_line()
         handler = self._handlers.get(verb)
@@ -739,6 +750,69 @@ class FakeSidecar:
             return _fail(id_, "workspace.gone", "This workspace no longer exists.").to_line()
         self._rescanned.append(ws)
         return Response(id=id_, ok=True, result={}).to_line()
+
+    # --- T39: library snippets and search ---
+
+    def _search(self, id_: Any, params: dict[str, Any]) -> str:
+        ws = params.get("id")
+        query = params.get("query")
+        if not isinstance(ws, str) or not ws:
+            return _fail(id_, "bad_request", "missing workspace id").to_line()
+        if not isinstance(query, str):
+            return _fail(id_, "bad_request", "missing query").to_line()
+        hits = [
+            {
+                "kind": "document",
+                "ref_id": sid,
+                "title": snippet["title"],
+                "text": snippet["markdown"],
+            }
+            for sid, snippet in self._snippets.items()
+            if snippet["workspace_id"] == ws and query.lower() in snippet["markdown"].lower()
+        ]
+        return Response(id=id_, ok=True, result=hits).to_line()
+
+    def _add_workspace_text(self, id_: Any, params: dict[str, Any]) -> str:
+        ws = params.get("id")
+        title = params.get("title")
+        markdown = params.get("markdown")
+        if not isinstance(ws, str) or not ws or ws not in self._workspaces:
+            return _fail(id_, "workspace.gone", "This workspace no longer exists.").to_line()
+        if not isinstance(title, str) or not title:
+            return _fail(id_, "bad_request", "missing title").to_line()
+        if not isinstance(markdown, str):
+            return _fail(id_, "bad_request", "missing markdown").to_line()
+        sid = str(uuid.uuid4())
+        self._snippets[sid] = {"id": sid, "workspace_id": ws, "title": title, "markdown": markdown}
+        self._snippet_workspaces.setdefault(ws, []).append(sid)
+        return Response(id=id_, ok=True, result={"id": sid}).to_line()
+
+    def _update_workspace_note(self, id_: Any, params: dict[str, Any]) -> str:
+        ref_id = params.get("ref_id")
+        title = params.get("title")
+        markdown = params.get("markdown")
+        if not isinstance(ref_id, str) or not ref_id:
+            return _fail(id_, "bad_request", "missing ref_id").to_line()
+        snippet = self._snippets.get(ref_id)
+        if snippet is None:
+            return _fail(id_, "library.noteGone", "This note is gone.").to_line()
+        if not isinstance(markdown, str) or not markdown.strip():
+            return _fail(id_, "library.noteNeedsText", "A note needs text.").to_line()
+        if isinstance(title, str):
+            snippet["title"] = title
+        snippet["markdown"] = markdown
+        return Response(id=id_, ok=True, result={}).to_line()
+
+    def _get_workspace_note(self, id_: Any, params: dict[str, Any]) -> str:
+        ref_id = params.get("ref_id")
+        if not isinstance(ref_id, str) or not ref_id:
+            return _fail(id_, "bad_request", "missing ref_id").to_line()
+        snippet = self._snippets.get(ref_id)
+        if snippet is None:
+            return _fail(id_, "library.noteGone", "This note is gone.").to_line()
+        return Response(
+            id=id_, ok=True, result={"title": snippet["title"], "text": snippet["markdown"]}
+        ).to_line()
 
     def _handshake(self, id_: Any, params: dict[str, Any]) -> str:
         asked = params.get("protocol")

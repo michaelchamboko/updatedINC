@@ -9,16 +9,13 @@ use rusqlite::Connection;
 use super::hub::ChatHub;
 use super::scope_adapter;
 use super::types::*;
-use crate::workspace_search::{store as sstore, PassageKind};
-#[cfg(test)]
-use crate::workspace_search::{search, Passage};
+use crate::workspace_search::{store as sstore, PassageKind, Passage, search};
 
 /// Most results one search returns.
-#[cfg(test)]
 pub const MAX_RESULTS: usize = 50;
 
-/// Search one workspace (its own meetings, its material). Tests only: the app searches through the chat and the live panels.
-#[cfg(test)]
+/// Search one workspace (its own meetings, its material): CJK and plain English
+/// queries both work, and results never leave the workspace.
 pub fn search_workspace(
     conn: &Connection,
     workspace_id: &str,

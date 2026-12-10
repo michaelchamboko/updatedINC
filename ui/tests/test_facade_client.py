@@ -260,6 +260,78 @@ def test_rescan_workspace_refuses_an_unknown_workspace(fake_sidecar: FakeSidecar
         assert excinfo.value.code == "workspace.gone"
 
 
+# --- T39: library snippets and search ---
+
+
+def test_add_workspace_text_creates_a_snippet_that_can_be_read_and_edited(
+    fake_sidecar: FakeSidecar,
+) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        made = client.create_workspace("A")
+        ws = made["workspace"]["id"]
+        created = client.add_workspace_text(ws, "Notes", "# Acme\nThe pricing is settled.")
+        assert "id" in created
+        note_id = created["id"]
+        got = client.get_workspace_note(note_id)
+        assert got == {"title": "Notes", "text": "# Acme\nThe pricing is settled."}
+        edited = client.update_workspace_note(note_id, "Notes", "# Acme\nThe budget is settled.")
+        assert edited == {}
+        assert client.get_workspace_note(note_id)["text"] == "# Acme\nThe budget is settled."
+
+
+def test_update_workspace_note_refuses_empty_text_and_an_unknown_note(
+    fake_sidecar: FakeSidecar,
+) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        made = client.create_workspace("A")
+        ws = made["workspace"]["id"]
+        created = client.add_workspace_text(ws, "Notes", "before")
+        note_id = created["id"]
+        with pytest.raises(FacadeError) as excinfo:
+            client.update_workspace_note(note_id, "Notes", "   ")
+        assert excinfo.value.code == "library.noteNeedsText"
+        with pytest.raises(FacadeError) as excinfo:
+            client.update_workspace_note("ghost", "x", "y")
+        assert excinfo.value.code == "library.noteGone"
+
+
+def test_get_workspace_note_refuses_an_unknown_note(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        with pytest.raises(FacadeError) as excinfo:
+            client.get_workspace_note("ghost")
+        assert excinfo.value.code == "library.noteGone"
+
+
+def test_search_finds_snippets_in_its_own_workspace_and_not_another(
+    fake_sidecar: FakeSidecar,
+) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        w1 = client.create_workspace("One")["workspace"]["id"]
+        w2 = client.create_workspace("Two")["workspace"]["id"]
+        d1 = client.add_workspace_text(w1, "Pricing", "zebracanary pricing plan")["id"]
+        d2 = client.add_workspace_text(w1, "Contract", "契約更新について")["id"]
+        client.add_workspace_text(w2, "Other", "unrelated")
+
+        hits_w1 = client.search(w1, "pricing")
+        assert [h["ref_id"] for h in hits_w1] == [d1]
+        hits_cjk = client.search(w1, "契約更")
+        assert [h["ref_id"] for h in hits_cjk] == [d2]
+        # scoped to the workspace: w2 holds no snippets matching the query
+        assert client.search(w2, "pricing") == []
+
+
+def test_search_refuses_missing_fields(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        made = client.create_workspace("A")
+        ws = made["workspace"]["id"]
+        with pytest.raises(FacadeError) as excinfo:
+            client.request("search", {"query": "x"})
+        assert excinfo.value.code == "bad_request"
+        with pytest.raises(FacadeError) as excinfo:
+            client.request("search", {"id": ws})
+        assert excinfo.value.code == "bad_request"
+
+
 def test_handshake_rejects_an_unsupported_protocol(fake_sidecar: FakeSidecar) -> None:
     with FacadeClient(fake_sidecar.port) as client:
         with pytest.raises(FacadeError) as excinfo:

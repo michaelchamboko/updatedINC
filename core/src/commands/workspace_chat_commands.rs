@@ -9,6 +9,7 @@ use crate::user_error::UserError;
 use crate::workspace::store as wstore;
 use crate::workspace_chat::types::*;
 use crate::workspace_chat::{engine, ops, runtime, store};
+use crate::workspace_search::Passage;
 
 // ── search and index ─────────────────────────────────────────────────────────
 
@@ -42,6 +43,18 @@ pub async fn rescan_workspace(id: String, state: State<'_, AppState>, app: AppHa
     runtime::ensure_indexer(&app, &state)?;
     runtime::material_changed(&hub);
     Ok(())
+}
+
+/// Search one workspace's Library content (its meetings, documents, folders
+/// and talking points). CJK and plain English queries both work; results are
+/// scoped to the workspace and never leak across workspaces.
+#[command]
+pub async fn search_workspace(
+    id: String,
+    query: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<Passage>, UserError> {
+    with_reader(&state, |conn| ops::search_workspace(conn, &id, &query, None, 50))
 }
 
 // ── chats ────────────────────────────────────────────────────────────────────

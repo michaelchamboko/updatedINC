@@ -933,6 +933,7 @@ pub fn run() {
             workspace_commands::set_meeting_ai_private,
             workspace_chat_commands::get_index_status,
             workspace_chat_commands::rescan_workspace,
+            workspace_chat_commands::search_workspace,
             workspace_chat_commands::list_workspace_chats,
             workspace_chat_commands::create_workspace_chat,
             workspace_chat_commands::update_workspace_chat,

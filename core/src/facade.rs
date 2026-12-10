@@ -6,7 +6,7 @@
 
 use crate::audio::capture_supervisor::{CaptureSide, CaptureState, CaptureStatus};
 use crate::audio::per_app::ThemSourceStatus;
-use crate::context::ContextManager;
+use crate::context::{ContextManager, NOTE_TYPE};
 use crate::db::DatabaseManager;
 use crate::events::{Emit, EventEmit};
 use crate::sources::config::PersonalSourcesConfig;
@@ -14,12 +14,13 @@ use crate::stt::provider::TranscriptResult;
 use crate::stt::{emit_segment, TranscriptSegmentPayload};
 use crate::state::{AnswerSession, AnswerStatus, MeetingSession, MeetingStatus};
 use crate::user_error::UserError;
-use crate::workspace::{purge, store};
+use crate::workspace::{documents, purge, store};
 use crate::workspace::library::{self, LibrarySnapshot};
 use crate::workspace::sources_seed;
 use crate::workspace::types::{CreateWorkspaceInput, DeleteMode, ItemKind, WorkspacePatch};
 use crate::workspace_chat::hub::{ChatHub, Wake};
 use crate::workspace_chat::ops;
+use crate::workspace_chat::runtime;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
@@ -652,6 +653,10 @@ impl Facade {
             "remove_workspace_item" => self.remove_workspace_item(id, &params),
             "get_index_status" => self.get_index_status(id, &params),
             "rescan_workspace" => self.rescan_workspace(id, &params),
+            "search" => self.search(id, &params),
+            "add_workspace_text" => self.add_workspace_text(id, &params),
+            "update_workspace_note" => self.update_workspace_note(id, &params),
+            "get_workspace_note" => self.get_workspace_note(id, &params),
             "" => error_response(id, "bad_request", "missing verb"),
             other => error_response(id, "unknown_verb", &format!("unknown verb: {other}")),
         }
@@ -1128,6 +1133,186 @@ impl Facade {
             hub.wake(Wake::Rescan);
         }
         Response { id, ok: true, result: Some(json!({})), error: None }
+    }
+
+    /// `search`: search one workspace's Library content (its meetings,
+    /// documents, folders and talking points). CJK and plain English queries
+    /// both work; results are scoped to the workspace and never leak across
+    /// workspaces.
+    fn search(&mut self, _id: Value, params: &Value) -> Response {
+        let workspace_id = match params.get("id").and_then(Value::as_str) {
+            Some(ws) if !ws.is_empty() => ws.to_string(),
+            _ => return error_response(Value::Null, "bad_request", "missing workspace id"),
+        };
+        let query = match params.get("query").and_then(Value::as_str) {
+            Some(q) => q.to_string(),
+            _ => return error_response(Value::Null, "bad_request", "missing query"),
+        };
+        let mgr = match self.db_lock() {
+            Ok(mgr) => mgr,
+            Err(e) => return error_response(Value::Null, &e.code, &e.message),
+        };
+        let conn = mgr.connection();
+        match ops::search_workspace(conn, &workspace_id, &query, None, 50) {
+            Ok(passages) => Response {
+                id: Value::Null,
+                ok: true,
+                result: Some(serde_json::to_value(&passages).unwrap()),
+                error: None,
+            },
+            Err(e) => error_response(Value::Null, &e.code, &e.message),
+        }
+    }
+
+    /// `add_workspace_text`: save pasted text as a note (a snippet) of the
+    /// library, filed in `id`; returns the note's id.
+    fn add_workspace_text(&mut self, _id: Value, params: &Value) -> Response {
+        let workspace_id = match params.get("id").and_then(Value::as_str) {
+            Some(ws) if !ws.is_empty() => ws.to_string(),
+            _ => return error_response(Value::Null, "bad_request", "missing workspace id"),
+        };
+        let title = match params.get("title").and_then(Value::as_str) {
+            Some(t) if !t.is_empty() => t.to_string(),
+            _ => return error_response(Value::Null, "bad_request", "missing title"),
+        };
+        let markdown = match params.get("markdown").and_then(Value::as_str) {
+            Some(m) => m.to_string(),
+            _ => return error_response(Value::Null, "bad_request", "missing markdown"),
+        };
+        let mgr = match self.db_lock() {
+            Ok(mgr) => mgr,
+            Err(e) => return error_response(Value::Null, &e.code, &e.message),
+        };
+        let conn = mgr.connection();
+        if store::get_workspace(conn, &workspace_id).is_err() {
+            return error_response(Value::Null, "workspace.gone", "This workspace no longer exists.");
+        }
+        let resource = {
+            let mut ctx = match self.context.as_ref().and_then(|c| c.lock().ok()) {
+                Some(c) => c,
+                None => {
+                    return error_response(
+                        Value::Null,
+                        "workspace.unavailable",
+                        "The context library is not open.",
+                    )
+                }
+            };
+            match ctx.add_note(&title, &markdown) {
+                Ok(r) => r,
+                Err(e) => return error_response(Value::Null, &e.code, &e.message),
+            }
+        };
+        if let Err(e) = documents::add_document(conn, &resource, &markdown, Some(&workspace_id)) {
+            // Don't leave a context note the database doesn't know.
+            if let Some(ctx) = self.context.as_ref() {
+                if let Ok(mut ctx) = ctx.lock() {
+                    let _ = ctx.remove_file(&resource.id);
+                }
+            }
+            return error_response(Value::Null, "library.noteSaveFailed", &e);
+        }
+        if let Some(hub) = self.hub.as_ref() {
+            runtime::documents_changed(hub);
+        }
+        Response {
+            id: Value::Null,
+            ok: true,
+            result: Some(json!({ "id": resource.id })),
+            error: None,
+        }
+    }
+
+    /// `update_workspace_note`: save an edited note (title and text). Every
+    /// workspace that uses it sees the new text.
+    fn update_workspace_note(&mut self, _id: Value, params: &Value) -> Response {
+        let ref_id = match params.get("ref_id").and_then(Value::as_str) {
+            Some(r) if !r.is_empty() => r.to_string(),
+            _ => return error_response(Value::Null, "bad_request", "missing ref_id"),
+        };
+        let title = match params.get("title").and_then(Value::as_str) {
+            Some(t) => t.to_string(),
+            _ => return error_response(Value::Null, "bad_request", "missing title"),
+        };
+        let markdown = match params.get("markdown").and_then(Value::as_str) {
+            Some(m) => m.to_string(),
+            _ => return error_response(Value::Null, "bad_request", "missing markdown"),
+        };
+        if markdown.trim().is_empty() {
+            return error_response(Value::Null, "library.noteNeedsText", "A note needs text.");
+        }
+        let mgr = match self.db_lock() {
+            Ok(mgr) => mgr,
+            Err(e) => return error_response(Value::Null, &e.code, &e.message),
+        };
+        let conn = mgr.connection();
+        let before = {
+            let mut ctx = match self.context.as_ref().and_then(|c| c.lock().ok()) {
+                Some(c) => c,
+                None => {
+                    return error_response(
+                        Value::Null,
+                        "workspace.unavailable",
+                        "The context library is not open.",
+                    )
+                }
+            };
+            match ctx.update_note(&ref_id, &title, &markdown) {
+                Ok(r) => r,
+                Err(e) => return error_response(Value::Null, &e.code, &e.message),
+            }
+        };
+        if let Err(e) = documents::update_note(conn, &before, &markdown) {
+            return error_response(Value::Null, "library.noteSaveFailed", &e);
+        }
+        if let Some(hub) = self.hub.as_ref() {
+            runtime::documents_changed(hub);
+        }
+        Response { id: Value::Null, ok: true, result: Some(json!({})), error: None }
+    }
+
+    /// `get_workspace_note`: a note as the edit dialog shows it (title and
+    /// text).
+    fn get_workspace_note(&mut self, _id: Value, params: &Value) -> Response {
+        let ref_id = match params.get("ref_id").and_then(Value::as_str) {
+            Some(r) if !r.is_empty() => r.to_string(),
+            _ => return error_response(Value::Null, "bad_request", "missing ref_id"),
+        };
+        let title = {
+            let ctx = match self.context.as_ref().and_then(|c| c.lock().ok()) {
+                Some(c) => c,
+                None => {
+                    return error_response(
+                        Value::Null,
+                        "workspace.unavailable",
+                        "The context library is not open.",
+                    )
+                }
+            };
+            match ctx
+                .list_resources()
+                .into_iter()
+                .find(|r| r.id == ref_id && r.file_type == NOTE_TYPE)
+            {
+                Some(r) => r.name,
+                None => return error_response(Value::Null, "library.noteGone", "This note is gone."),
+            }
+        };
+        let mgr = match self.db_lock() {
+            Ok(mgr) => mgr,
+            Err(e) => return error_response(Value::Null, &e.code, &e.message),
+        };
+        let conn = mgr.connection();
+        let text = match documents::saved_text(conn, &ref_id) {
+            Ok(saved) => saved.map(|t| t.text).unwrap_or_default(),
+            Err(e) => return error_response(Value::Null, "library.noteReadFailed", &e),
+        };
+        Response {
+            id: Value::Null,
+            ok: true,
+            result: Some(json!({ "title": title, "text": text })),
+            error: None,
+        }
     }
 
     /// `set_mute`: mute or unmute one stream (`side` is `you` or `them`).
@@ -3772,6 +3957,131 @@ mod tests {
         let res = parse(&facade.handle_line(r#"{"id":"1","verb":"rescan_workspace","params":{"id":"nope"}}"#).unwrap());
         assert_eq!(res["ok"], false);
         assert_eq!(res["error"]["code"], "workspace.gone");
+    }
+
+    // --- T39: library snippets and search over the Facade ---
+
+    #[test]
+    fn add_workspace_text_creates_a_note_that_can_be_read_and_edited() {
+        let mut facade = lib_facade();
+        let made = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"A"}}"#).unwrap()));
+        let ws = made["id"].as_str().unwrap().to_string();
+        let created = parse(&facade.handle_line(&format!(
+            r##"{{"id":"2","verb":"add_workspace_text","params":{{"id":"{}","title":"Notes","markdown":"# Acme\nThe pricing is settled."}}}}"##,
+            ws
+        )).unwrap());
+        assert_eq!(created["ok"], true);
+        let note_id = created["result"]["id"].as_str().expect("note id").to_string();
+
+        let got = parse(&facade.handle_line(&format!(
+            r#"{{"id":"3","verb":"get_workspace_note","params":{{"ref_id":"{}"}}}}"#,
+            note_id
+        )).unwrap());
+        assert_eq!(got["ok"], true);
+        assert_eq!(got["result"]["title"], "Notes");
+        assert!(got["result"]["text"].as_str().unwrap().contains("pricing is settled"));
+
+        let edited = parse(&facade.handle_line(&format!(
+            r##"{{"id":"4","verb":"update_workspace_note","params":{{"ref_id":"{}","title":"Notes","markdown":"# Acme\nThe budget is settled."}}}}"##,
+            note_id
+        )).unwrap());
+        assert_eq!(edited["ok"], true);
+        let got = parse(&facade.handle_line(&format!(
+            r#"{{"id":"5","verb":"get_workspace_note","params":{{"ref_id":"{}"}}}}"#,
+            note_id
+        )).unwrap());
+        assert_eq!(got["result"]["text"], "# Acme\nThe budget is settled.");
+    }
+
+    #[test]
+    fn update_workspace_note_refuses_empty_text_and_an_unknown_note() {
+        let mut facade = lib_facade();
+        let made = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"A"}}"#).unwrap()));
+        let ws = made["id"].as_str().unwrap().to_string();
+        let created = parse(&facade.handle_line(&format!(
+            r#"{{"id":"2","verb":"add_workspace_text","params":{{"id":"{}","title":"Notes","markdown":"before"}}}}"#,
+            ws
+        )).unwrap());
+        assert_eq!(created["ok"], true);
+        let note_id = created["result"]["id"].as_str().unwrap();
+        let refused = parse(&facade.handle_line(&format!(
+            r#"{{"id":"3","verb":"update_workspace_note","params":{{"ref_id":"{}","title":"Notes","markdown":"   "}}}}"#,
+            note_id
+        )).unwrap());
+        assert_eq!(refused["ok"], false);
+        assert_eq!(refused["error"]["code"], "library.noteNeedsText");
+        let unknown = parse(&facade.handle_line(r#"{"id":"4","verb":"update_workspace_note","params":{"ref_id":"ghost","title":"x","markdown":"y"}}"#).unwrap());
+        assert_eq!(unknown["ok"], false);
+        assert_eq!(unknown["error"]["code"], "library.noteGone");
+    }
+
+    #[test]
+    fn get_workspace_note_refuses_an_unknown_note() {
+        let mut facade = lib_facade();
+        let got = parse(&facade.handle_line(r#"{"id":"1","verb":"get_workspace_note","params":{"ref_id":"ghost"}}"#).unwrap());
+        assert_eq!(got["ok"], false);
+        assert_eq!(got["error"]["code"], "library.noteGone");
+    }
+
+    #[test]
+    fn search_finds_passages_in_its_own_workspace_and_not_another() {
+        let mut facade = lib_facade();
+        let w1 = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"One"}}"#).unwrap()))["id"].as_str().unwrap().to_string();
+        let w2 = parse_workspace(&parse(&facade.handle_line(r#"{"id":"2","verb":"create_workspace","params":{"name":"Two"}}"#).unwrap()))["id"].as_str().unwrap().to_string();
+        // two snippets (notes/documents) created and filed in w1
+        let d1 = parse(&facade.handle_line(&format!(
+            r#"{{"id":"3","verb":"add_workspace_text","params":{{"id":"{}","title":"Pricing","markdown":"zebracanary pricing plan"}}}}"#,
+            w1
+        )).unwrap())["result"]["id"].as_str().unwrap().to_string();
+        let d2 = parse(&facade.handle_line(&format!(
+            r#"{{"id":"4","verb":"add_workspace_text","params":{{"id":"{}","title":"Contract","markdown":"契約更新について"}}}}"#,
+            w1
+        )).unwrap())["result"]["id"].as_str().unwrap().to_string();
+        // simulate the indexer having recorded both snippets
+        {
+            let db = facade.db.as_ref().unwrap().lock().unwrap();
+            let conn = db.connection();
+            conn.execute(
+                "INSERT INTO search_passages(kind, ref_id, title, text, cjk) VALUES ('document',?1,'Pricing','zebracanary pricing plan',0)",
+                rusqlite::params![&d1],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO search_passages(kind, ref_id, title, text, cjk) VALUES ('document',?1,'Contract','契約更新について',1)",
+                rusqlite::params![&d2],
+            ).unwrap();
+        }
+
+        let hits = |facade: &mut Facade, ws: &str, q: &str| -> Value {
+            parse(&facade.handle_line(&format!(
+                r#"{{"id":1,"verb":"search","params":{{"id":"{}","query":"{}"}}}}"#,
+                ws, q
+            )).unwrap())
+        };
+        let r1 = hits(&mut facade, &w1, "pricing");
+        assert_eq!(r1["ok"], true);
+        let ids: Vec<String> = r1["result"].as_array().unwrap().iter().map(|p| p["ref_id"].as_str().unwrap().to_string()).collect();
+        assert_eq!(ids, vec![d1.clone()]);
+        let r2 = hits(&mut facade, &w1, "契約更");
+        assert_eq!(r2["ok"], true);
+        let ids: Vec<String> = r2["result"].as_array().unwrap().iter().map(|p| p["ref_id"].as_str().unwrap().to_string()).collect();
+        assert_eq!(ids, vec![d2.clone()]);
+        // scoped to the workspace: w2 holds no snippets
+        let r3 = hits(&mut facade, &w2, "pricing");
+        assert_eq!(r3["ok"], true);
+        assert!(r3["result"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn search_refuses_missing_fields() {
+        let mut facade = lib_facade();
+        let made = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"A"}}"#).unwrap()));
+        let ws = made["id"].as_str().unwrap().to_string();
+        let no_query = parse(&facade.handle_line(&format!(r#"{{"id":"2","verb":"search","params":{{"id":"{}"}}}}"#, ws)).unwrap());
+        assert_eq!(no_query["ok"], false);
+        assert_eq!(no_query["error"]["code"], "bad_request");
+        let no_id = parse(&facade.handle_line(r#"{"id":"3","verb":"search","params":{"query":"x"}}"#).unwrap());
+        assert_eq!(no_id["ok"], false);
+        assert_eq!(no_id["error"]["code"], "bad_request");
     }
 
 }

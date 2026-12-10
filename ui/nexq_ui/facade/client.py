@@ -162,6 +162,30 @@ class FacadeClient:
         """Scan this workspace's material again now."""
         return self.request("rescan_workspace", {"id": workspace_id})
 
+    def search(self, workspace_id: str, query: str) -> Any:
+        """Search this workspace's Library content; results never leave it."""
+        return self.request("search", {"id": workspace_id, "query": query})
+
+    def add_workspace_text(
+        self, workspace_id: str, title: str, markdown: str
+    ) -> Any:
+        """Save pasted text as a library note (a snippet); returns {"id": <note id>}."""
+        return self.request(
+            "add_workspace_text",
+            {"id": workspace_id, "title": title, "markdown": markdown},
+        )
+
+    def update_workspace_note(self, ref_id: str, title: str, markdown: str) -> Any:
+        """Save an edited note's title and text; returns {}."""
+        return self.request(
+            "update_workspace_note",
+            {"ref_id": ref_id, "title": title, "markdown": markdown},
+        )
+
+    def get_workspace_note(self, ref_id: str) -> Any:
+        """A note as the edit dialog shows it: {"title", "text"}."""
+        return self.request("get_workspace_note", {"ref_id": ref_id})
+
     def set_mute(self, side: str, muted: bool) -> Any:
         """Mute or unmute one stream (``you`` or ``them``); returns {side, muted}.
 
