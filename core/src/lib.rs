@@ -12,6 +12,8 @@ pub mod store_guard;
 pub mod commands;
 #[cfg(test)]
 mod contract;
+#[cfg(test)]
+mod installer_packaging;
 pub mod context;
 pub mod credentials;
 pub mod db;
