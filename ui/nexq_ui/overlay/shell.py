@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from nexq_ui.facade import AnswerEnd, AnswerToken, Event, TranscriptSegment
 from nexq_ui.overlay.answer import AnswerView
+from nexq_ui.overlay.brief import BriefView
 from nexq_ui.overlay.link import (
     STATUS_CONNECTED,
     STATUS_CONNECTING,
@@ -48,10 +49,13 @@ class OverlayShell(QWidget):
         transcript = TranscriptView(self)
         transcript.setObjectName("overlayTranscript")
         answer = AnswerView(self)
+        answer.setObjectName("overlayAnswer")
+        self._brief = BriefView(None)
         layout.addWidget(title)
         layout.addWidget(status)
         layout.addWidget(transcript, 1)
         layout.addWidget(answer, 1)
+        layout.addWidget(self._brief)
 
         self._status_label = status
         self._transcript = transcript
@@ -74,6 +78,11 @@ class OverlayShell(QWidget):
         """The streamed-answer pane for the current ask."""
         return self._answer
 
+    @property
+    def brief(self) -> BriefView:
+        """The brief pane: topic card and start/pause/resume/stop controls."""
+        return self._brief
+
     def set_link(self, link: SidecarLink) -> None:
         """Mirror the link's connection status and subscribe to live events.
 
@@ -82,6 +91,7 @@ class OverlayShell(QWidget):
         self._link = link
         link.on_status(self._on_link_status)
         self._apply_status(link.status)
+        self._brief.set_client(link.client)
         self._resubscribe_client()
 
     def report_status(self, status: str) -> None:
@@ -146,6 +156,7 @@ class OverlayShell(QWidget):
             self._unsubscribe_events = None
         client = self._link.client if self._link is not None else None
         if client is not None:
+            self._brief.set_client(client)
             self._unsubscribe_events = client.on_event(self._on_facade_event)
 
     def _on_facade_event(self, event: Event) -> None:
@@ -170,6 +181,12 @@ class OverlayShell(QWidget):
             except (KeyError, TypeError, ValueError):
                 return
             self._answer.report_end(end)
+        elif event.event == "brief_sheet":
+            if isinstance(event.payload, dict):
+                self._brief.report_sheet(event.payload)
+        elif event.event == "brief_state":
+            if isinstance(event.payload, dict):
+                self._brief.report_state(event.payload)
 
     def _apply_status(self, status: str) -> None:
         self._last_status = status

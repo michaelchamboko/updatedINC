@@ -223,6 +223,22 @@ class FacadeClient:
         """Cancel an in-flight answer; returns {answer_id, cancelled}."""
         return self.request("cancel_answer", {"answer_id": answer_id})
 
+    def brief_start(self, meeting_id: str) -> Any:
+        """Start the brief for a meeting; returns {}."""
+        return self.request("brief_start", {"meeting_id": meeting_id})
+
+    def brief_stop(self, meeting_id: str) -> Any:
+        """Stop the brief for a meeting; returns {}."""
+        return self.request("brief_stop", {"meeting_id": meeting_id})
+
+    def brief_pause(self, meeting_id: str) -> Any:
+        """Pause the brief for a meeting; returns {}."""
+        return self.request("brief_pause", {"meeting_id": meeting_id})
+
+    def brief_resume(self, meeting_id: str) -> Any:
+        """Resume the brief for a meeting; returns {}."""
+        return self.request("brief_resume", {"meeting_id": meeting_id})
+
     def suggest_memory(
         self, workspace_id: str, meeting_id: str, confirm_private: bool = False
     ) -> Any:

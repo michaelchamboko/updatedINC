@@ -65,6 +65,8 @@ class FakeSidecar:
         # Answer sessions (T21): one per successful ask, id carries into T22 events.
         self._answers: list[dict[str, Any]] = []
         self._answer_counter = 0
+        # Brief control calls (T43): (verb, meeting_id) in receipt order.
+        self._brief_calls: list[tuple[str, str]] = []
         # Workspace memory suggestions: workspace_id -> [{id, kind, title, text,
         # source_meeting, source_ms, status}]. status is "suggested" | "saved".
         self._memory: dict[str, list[dict[str, Any]]] = {}
@@ -76,6 +78,11 @@ class FakeSidecar:
     def answers(self) -> list[dict[str, Any]]:
         """Answer session records created by ``ask``, in creation order."""
         return list(self._answers)
+
+    @property
+    def brief_calls(self) -> list[tuple[str, str]]:
+        """Brief control calls received: ``("brief_start"|...|"brief_stop", meeting_id)``."""
+        return list(self._brief_calls)
 
     @property
     def suggests(self) -> list[dict[str, Any]]:
@@ -380,6 +387,14 @@ class FakeSidecar:
             return self._ask(id_, params)
         if verb == "cancel_answer":
             return self._cancel_answer(id_, params)
+        if verb == "brief_start":
+            return self._brief_start(id_, params)
+        if verb == "brief_stop":
+            return self._brief_stop(id_, params)
+        if verb == "brief_pause":
+            return self._brief_pause(id_, params)
+        if verb == "brief_resume":
+            return self._brief_resume(id_, params)
         if verb == "list_memory":
             return self._list_memory(id_, params)
         if verb == "suggest_memory":
@@ -616,6 +631,41 @@ class FakeSidecar:
         return _fail(
             id_, "answer_not_found", f"answer {answer_id} is not in flight"
         ).to_line()
+
+    # --- T43: brief controls ---
+
+    def _brief_start(self, id_: Any, params: dict[str, Any]) -> str:
+        mid = self._meeting_id_param(id_, params)
+        if mid is None:
+            return _fail(id_, "bad_request", "missing meeting id").to_line()
+        self._brief_calls.append(("brief_start", mid))
+        return Response(id=id_, ok=True, result={}).to_line()
+
+    def _brief_stop(self, id_: Any, params: dict[str, Any]) -> str:
+        mid = self._meeting_id_param(id_, params)
+        if mid is None:
+            return _fail(id_, "bad_request", "missing meeting id").to_line()
+        self._brief_calls.append(("brief_stop", mid))
+        return Response(id=id_, ok=True, result={}).to_line()
+
+    def _brief_pause(self, id_: Any, params: dict[str, Any]) -> str:
+        mid = self._meeting_id_param(id_, params)
+        if mid is None:
+            return _fail(id_, "bad_request", "missing meeting id").to_line()
+        self._brief_calls.append(("brief_pause", mid))
+        return Response(id=id_, ok=True, result={}).to_line()
+
+    def _brief_resume(self, id_: Any, params: dict[str, Any]) -> str:
+        mid = self._meeting_id_param(id_, params)
+        if mid is None:
+            return _fail(id_, "bad_request", "missing meeting id").to_line()
+        self._brief_calls.append(("brief_resume", mid))
+        return Response(id=id_, ok=True, result={}).to_line()
+
+    @staticmethod
+    def _meeting_id_param(id_: Any, params: dict[str, Any]) -> str | None:
+        mid = params.get("meeting_id")
+        return mid if isinstance(mid, str) and mid else None
 
     # --- T41: workspace memory suggestions ---
 
