@@ -94,7 +94,19 @@ class MemorySuggestions(QWidget):
             self.failed.emit(err.message)
             return
         raw = result if isinstance(result, list) else (result or {}).get("items", [])
-        self._items = [MemoryItem(**it) for it in raw if it.get("status") == "suggested"]
+        self._items = [
+            MemoryItem(
+                id=str(it.get("id", "")),
+                kind=str(it.get("kind", "")),
+                title=str(it.get("title", "")),
+                text=str(it.get("text", "")),
+                source_meeting=it.get("source_meeting"),
+                source_ms=it.get("source_ms"),
+                status=str(it.get("status", "")),
+            )
+            for it in raw
+            if it.get("status") == "suggested"
+        ]
         self._draw()
 
     def suggest(self, meeting_id: str | None = None) -> None:
