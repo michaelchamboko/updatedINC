@@ -743,4 +743,24 @@ mod tests {
         // A thinking signal after a tool use is still reported.
         assert!(timing.on_delta(""));
     }
+
+    /// No CLI adapter is installed on this machine, so asking each one to test
+    /// its connection must fail with a clear setup error, never read as connected.
+    /// (Acceptance: a missing CLI produces a clear setup error.)
+    #[tokio::test]
+    async fn cli_agent_test_connection_reports_a_clear_setup_error_when_no_cli_is_installed() {
+        for kind in CliAgentKind::ALL {
+            let err = CliAgentProvider::new(kind)
+                .test_connection()
+                .await
+                .expect_err("no CLI adapter is installed, so the connection test must fail");
+            let LLMError::NotConfigured(message) = err else {
+                panic!("{kind:?}: expected a setup error, got {err:?}");
+            };
+            assert!(
+                message.contains("isn't installed"),
+                "{kind:?}: expected a clear setup error, got {message:?}"
+            );
+        }
+    }
 }
