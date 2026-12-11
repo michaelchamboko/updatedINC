@@ -1047,3 +1047,47 @@ def test_cancel_answer_unknown_id_fails(fake_sidecar: FakeSidecar) -> None:
         with pytest.raises(FacadeError) as excinfo:
             client.cancel_answer("ans-99")
         assert excinfo.value.code == "answer_not_found"
+
+
+# --- T49: export transcripts and notes ---
+
+
+def test_export_meeting_sends_the_meeting_and_its_workspace(fake_sidecar: FakeSidecar) -> None:
+    received: dict[str, object] = {}
+
+    def handler(params: dict[str, object]) -> dict[str, str]:
+        received.update(params)
+        return {"path": "/exports/Sync.md"}
+
+    fake_sidecar.set_handler("export_meeting", handler)
+    with FacadeClient(fake_sidecar.port) as client:
+        result = client.export_meeting("m1", "w1", "md")
+        assert result == {"path": "/exports/Sync.md"}
+    assert received == {"meeting_id": "m1", "workspace_id": "w1", "extension": "md"}
+
+
+def test_export_meeting_defaults_to_markdown(fake_sidecar: FakeSidecar) -> None:
+    received: dict[str, object] = {}
+
+    def handler(params: dict[str, object]) -> dict[str, str]:
+        received.update(params)
+        return {"path": "/exports/Sync.md"}
+
+    fake_sidecar.set_handler("export_meeting", handler)
+    with FacadeClient(fake_sidecar.port) as client:
+        client.export_meeting("m1", "w1")
+    assert received == {"meeting_id": "m1", "workspace_id": "w1", "extension": "md"}
+
+
+def test_export_meeting_passes_the_requested_extension_through(fake_sidecar: FakeSidecar) -> None:
+    received: dict[str, object] = {}
+
+    def handler(params: dict[str, object]) -> dict[str, str]:
+        received.update(params)
+        return {"path": "/exports/Sync.srt"}
+
+    fake_sidecar.set_handler("export_meeting", handler)
+    with FacadeClient(fake_sidecar.port) as client:
+        result = client.export_meeting("m1", "w1", "srt")
+        assert result == {"path": "/exports/Sync.srt"}
+    assert received["extension"] == "srt"

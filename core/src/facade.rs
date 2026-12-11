@@ -803,6 +803,61 @@ impl Facade {
         }
     }
 
+    /// `export_meeting`: write the transcript and the notes of a meeting into
+    /// the export folder the backend keeps, as `<safe title>.<extension>`.
+    /// Only a meeting filed in `workspace_id` is exported, and an existing
+    /// file is never overwritten (" (2)", " (3)"). Returns { path }.
+    fn export_meeting(&mut self, id: Value, params: &Value) -> Response {
+        let meeting_id = match params
+            .get("meeting_id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            Some(meeting_id) => meeting_id.to_string(),
+            None => return error_response(id, "bad_request", "missing meeting_id"),
+        };
+        let workspace_id = match params
+            .get("workspace_id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            Some(workspace_id) => workspace_id.to_string(),
+            None => return error_response(id, "bad_request", "missing workspace_id"),
+        };
+        let extension = match params.get("extension").and_then(Value::as_str) {
+            Some(ext) if !ext.trim().is_empty() => ext.trim().to_lowercase(),
+            _ => "md".to_string(),
+        };
+        let Some(db) = &self.db else {
+            return error_response(id, "database.notReady", "the meetings file is not open");
+        };
+        let db = match db.lock() {
+            Ok(db) => db,
+            Err(_) => return error_response(id, "workspace.unavailable", "the meetings file is locked"),
+        };
+        let folder = match crate::export_file::load_folder(&crate::export_file::CredentialFolderStore) {
+            Ok(folder) => folder,
+            Err(e) => return error_response(id, "export.noFolder", &e),
+        };
+        let protected = crate::export_file::protected_folders(&[crate::app_paths::data_dir()]);
+        match crate::export_meeting::export_meeting(
+            db.connection(),
+            &folder,
+            &protected,
+            &meeting_id,
+            &workspace_id,
+            &extension,
+        ) {
+            Ok(path) => Response {
+                id,
+                ok: true,
+                result: Some(json!({ "path": path.to_string_lossy() })),
+                error: None,
+            },
+            Err(e) => error_response(id, &e.code, &e.message),
+        }
+    }
+
     /// The database for workspace verbs; `unavailable` when the Sidecar did
     /// not open one. The guard is held for the whole call so a
     /// read-modify-write stays in one transaction.
@@ -882,6 +937,7 @@ impl Facade {
             "get_automatic_model" => self.get_automatic_model(id, &params),
             "start_import" => self.start_import(id, &params),
             "probe_media_file" => self.probe_media_file(id, &params),
+            "export_meeting" => self.export_meeting(id, &params),
             "" => error_response(id, "bad_request", "missing verb"),
             other => error_response(id, "unknown_verb", &format!("unknown verb: {other}")),
         }
@@ -4808,6 +4864,45 @@ mod tests {
         let value = parse(&out);
         assert_eq!(value["ok"], false);
         assert_eq!(value["error"]["code"], "import.notMedia");
+    }
+
+    // --- T49: export transcripts and notes over the Facade ---
+
+    #[test]
+    fn export_meeting_without_the_database_reports_not_ready() {
+        let mut facade = Facade::new();
+        let req = serde_json::json!({
+            "id": "e1",
+            "verb": "export_meeting",
+            "params": {
+                "meeting_id": "m1",
+                "workspace_id": "w1",
+                "extension": "md",
+            },
+        });
+        let out = facade.handle_line(&serde_json::to_string(&req).unwrap()).unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "database.notReady");
+    }
+
+    #[test]
+    fn export_meeting_needs_a_chosen_export_folder() {
+        let mut facade = db_facade();
+        // Nothing is chosen in the credential store yet.
+        let req = serde_json::json!({
+            "id": "e2",
+            "verb": "export_meeting",
+            "params": {
+                "meeting_id": "m1",
+                "workspace_id": "w1",
+                "extension": "md",
+            },
+        });
+        let out = facade.handle_line(&serde_json::to_string(&req).unwrap()).unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "export.noFolder");
     }
 
 }

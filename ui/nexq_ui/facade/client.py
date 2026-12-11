@@ -223,6 +223,23 @@ class FacadeClient:
         """Cancel an in-flight answer; returns {answer_id, cancelled}."""
         return self.request("cancel_answer", {"answer_id": answer_id})
 
+    def export_meeting(
+        self, meeting_id: str, workspace_id: str, extension: str = "md"
+    ) -> Any:
+        """Export a meeting's transcript and notes; returns {"path": <file path>}.
+
+        The meeting must be filed in ``workspace_id``; the Sidecar writes into
+        the export folder it keeps and never overwrites an existing file.
+        """
+        return self.request(
+            "export_meeting",
+            {
+                "meeting_id": meeting_id,
+                "workspace_id": workspace_id,
+                "extension": extension,
+            },
+        )
+
     def brief_start(self, meeting_id: str) -> Any:
         """Start the brief for a meeting; returns {}."""
         return self.request("brief_start", {"meeting_id": meeting_id})

@@ -208,7 +208,9 @@
     "pickerFailed": "The folder picker failed: {{reason}}",
     "saveFolderFailed": "Couldn't save the export folder: {{reason}}",
     "tooLarge": "The export is too large. NexQ can export {{megabytes}} MB at most.",
-    "writeFailed": "Couldn't write the export: {{reason}}"
+    "writeFailed": "Couldn't write the export: {{reason}}",
+    "meetingGone": "There is no meeting with that id.",
+    "notInWorkspace": "That meeting is filed in a different workspace."
   },
   "import": {
     "badDate": "The date is not valid.",
