@@ -282,7 +282,7 @@ mod tests {
         let json = crate::db::meetings::get_meeting(&conn, "m").unwrap().transcript;
         assert_eq!(json.as_array().unwrap().len(), 1);
         // the list of meetings counts the lines that count
-        let listed = crate::db::meetings::list_meetings(&conn, 10, 0).unwrap();
+        let listed = crate::db::meetings::list_meetings(&conn, 10, 0, None, None, None).unwrap();
         assert_eq!(listed[0].segment_count, 1);
     }
 

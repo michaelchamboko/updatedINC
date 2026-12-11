@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection};
+use rusqlite::{params, types::ToSql, Connection};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -368,10 +368,15 @@ pub fn get_meeting(conn: &Connection, id: &str) -> Result<Meeting, DatabaseError
 }
 
 /// List meetings with pagination, ordered by start_time descending.
+/// `workspace_id` keeps only meetings filed in that workspace; `after` and
+/// `before` are `YYYY-MM-DD` bounds on the meeting's start date.
 pub fn list_meetings(
     conn: &Connection,
     limit: u32,
     offset: u32,
+    workspace_id: Option<&str>,
+    after: Option<&str>,
+    before: Option<&str>,
 ) -> Result<Vec<MeetingSummary>, DatabaseError> {
     let mut stmt = conn.prepare(&format!(
         "SELECT m.id, m.title, m.start_time, m.end_time, m.duration_seconds,
@@ -379,12 +384,22 @@ pub fn list_meetings(
                 CASE WHEN m.summary IS NOT NULL AND m.summary != '' THEN 1 ELSE 0 END AS has_summary,
                 m.audio_mode, m.ai_scenario
          FROM meetings m
+         WHERE (:ws IS NULL OR m.workspace_id = :ws)
+           AND (:after IS NULL OR substr(m.start_time, 1, 10) >= :after)
+           AND (:before IS NULL OR substr(m.start_time, 1, 10) <= :before)
          ORDER BY m.start_time DESC
-         LIMIT ?1 OFFSET ?2",
+         LIMIT :lim OFFSET :off",
         visible = super::transcript::visible_sql_for(conn, "ts"),
     ))?;
 
-    let rows = stmt.query_map(params![limit, offset], |row| {
+    let params: Vec<(&str, &dyn ToSql)> = vec![
+        (":lim", &limit),
+        (":off", &offset),
+        (":ws", &workspace_id),
+        (":after", &after),
+        (":before", &before),
+    ];
+    let rows = stmt.query_map(params.as_slice(), |row| {
         Ok(MeetingSummary {
             id: row.get(0)?,
             title: row.get(1)?,

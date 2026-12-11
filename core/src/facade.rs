@@ -7,7 +7,7 @@
 use crate::audio::capture_supervisor::{CaptureSide, CaptureState, CaptureStatus};
 use crate::audio::per_app::ThemSourceStatus;
 use crate::context::{ContextManager, NOTE_TYPE};
-use crate::db::DatabaseManager;
+use crate::db::{DatabaseManager, meetings};
 use crate::events::{Emit, EventEmit};
 use crate::llm::{create_provider, LLMRouter, ProviderConfig};
 use crate::live_runtime::cheapest::{cheapest, CheapestInput};
@@ -940,6 +940,7 @@ impl Facade {
             "probe_media_file" => self.probe_media_file(id, &params),
             "export_meeting" => self.export_meeting(id, &params),
             "list_chats" => self.list_chats(id, &params),
+            "list_meetings" => self.list_meetings(id, &params),
             "create_chat" => self.create_chat(id, &params),
             "" => error_response(id, "bad_request", "missing verb"),
             other => error_response(id, "unknown_verb", &format!("unknown verb: {other}")),
@@ -1161,6 +1162,54 @@ impl Facade {
             id,
             ok: true,
             result: Some(json!({ "chats": chats })),
+            error: None,
+        }
+    }
+
+    /// `list_meetings`: the workspace's meetings, newest first. Optionally
+    /// filtered by `workspace_id` and by start date (`after` / `before` as
+    /// `YYYY-MM-DD`).
+    fn list_meetings(&mut self, id: Value, params: &Value) -> Response {
+        let workspace_id = params
+            .get("workspace_id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let after = params.get("after").and_then(Value::as_str).map(str::to_string);
+        let before = params.get("before").and_then(Value::as_str).map(str::to_string);
+        let limit = params
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map(|n| n as u32)
+            .unwrap_or(50);
+        let offset = params
+            .get("offset")
+            .and_then(Value::as_u64)
+            .map(|n| n as u32)
+            .unwrap_or(0);
+        let mgr = match self.db_lock() {
+            Ok(mgr) => mgr,
+            Err(e) => return error_response(id, &e.code, &e.message),
+        };
+        let conn = mgr.connection();
+        let meetings = match meetings::list_meetings(
+            conn,
+            limit,
+            offset,
+            workspace_id.as_deref(),
+            after.as_deref(),
+            before.as_deref(),
+        ) {
+            Ok(meetings) => meetings,
+            Err(e) => {
+                let error = UserError::db_read(e);
+                return error_response(id, &error.code, &error.message);
+            }
+        };
+        Response {
+            id,
+            ok: true,
+            result: Some(json!({ "meetings": meetings })),
             error: None,
         }
     }
@@ -5059,6 +5108,103 @@ mod tests {
         let value = parse(&out);
         assert_eq!(value["ok"], false);
         assert_eq!(value["error"]["code"], "export.noFolder");
+    }
+
+    // --- T51: list meetings over the Facade ---
+
+    fn meeting_ids(value: &Value) -> Vec<String> {
+        value
+            .get("result")
+            .and_then(|r| r.get("meetings"))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    fn seed_meeting(conn: &rusqlite::Connection, id: &str, title: &str, start_time: &str, workspace_id: &str) {
+        conn.execute(
+            "INSERT INTO meetings (id, title, start_time, workspace_id) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![id, title, start_time, workspace_id],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn list_meetings_lists_meetings_newest_first() {
+        let dir = std::env::temp_dir().join(format!("nexq-facade-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mgr = DatabaseManager::new(dir).unwrap();
+        let conn = mgr.connection();
+        seed_meeting(conn, "m1", "First", "2026-03-01T09:00:00+00:00", "ws-a");
+        seed_meeting(conn, "m2", "Second", "2026-03-02T10:00:00+00:00", "ws-b");
+        let mut facade = Facade {
+            db: Some(Arc::new(Mutex::new(mgr))),
+            ..Facade::new()
+        };
+        let listed = parse(
+            &facade
+                .handle_line(r#"{"id":"1","verb":"list_meetings","params":{}}"#)
+                .unwrap(),
+        );
+        assert_eq!(meeting_ids(&listed), vec!["m2", "m1"]);
+        assert_eq!(
+            listed["result"]["meetings"][0]["workspace_id"],
+            "ws-b",
+            "the row keeps its real workspace"
+        );
+    }
+
+    #[test]
+    fn list_meetings_filters_by_workspace_and_date() {
+        let dir = std::env::temp_dir().join(format!("nexq-facade-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mgr = DatabaseManager::new(dir).unwrap();
+        let conn = mgr.connection();
+        seed_meeting(conn, "m1", "First", "2026-03-01T09:00:00+00:00", "ws-a");
+        seed_meeting(conn, "m2", "Second", "2026-03-05T10:00:00+00:00", "ws-a");
+        seed_meeting(conn, "m3", "Third", "2026-03-03T11:00:00+00:00", "ws-b");
+        let mut facade = Facade {
+            db: Some(Arc::new(Mutex::new(mgr))),
+            ..Facade::new()
+        };
+        let by_workspace = parse(
+            &facade
+                .handle_line(
+                    r#"{"id":"1","verb":"list_meetings","params":{"workspace_id":"ws-a"}}"#,
+                )
+                .unwrap(),
+        );
+        assert_eq!(meeting_ids(&by_workspace), vec!["m2", "m1"]);
+        let by_date = parse(
+            &facade
+                .handle_line(
+                    r#"{"id":"2","verb":"list_meetings","params":{"after":"2026-03-02","before":"2026-03-04"}}"#,
+                )
+                .unwrap(),
+        );
+        assert_eq!(meeting_ids(&by_date), vec!["m3"]);
+        let none = parse(
+            &facade
+                .handle_line(
+                    r#"{"id":"3","verb":"list_meetings","params":{"workspace_id":"ws-b","after":"2026-03-04"}}"#,
+                )
+                .unwrap(),
+        );
+        assert_eq!(meeting_ids(&none), Vec::<String>::new());
+    }
+
+    #[test]
+    fn list_meetings_without_the_database_reports_not_ready() {
+        let mut facade = Facade::new();
+        let out = facade
+            .handle_line(r#"{"id":"1","verb":"list_meetings","params":{}}"#)
+            .unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "workspace.unavailable");
     }
 
 }

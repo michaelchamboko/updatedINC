@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING
+from typing import Callable, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QWidget
@@ -77,6 +77,20 @@ def _wire_supervisor_status(
     supervisor.on_status(on_status)
 
 
+def _on_link_connected(launcher: QWidget, link: SidecarLink) -> "Callable[[str], None]":
+    """Attach the launcher's Facade client once the link is connected."""
+
+    def apply(status: str) -> None:
+        from nexq_ui.overlay.link import STATUS_CONNECTED
+
+        if status == STATUS_CONNECTED and link.client is not None:
+            setter = getattr(launcher, "set_link_client", None)
+            if setter is not None:
+                setter(link.client)
+
+    return apply
+
+
 def main(argv: list[str] | None = None) -> int:
     """Start the UI. Returns a process exit code.
 
@@ -95,7 +109,9 @@ def main(argv: list[str] | None = None) -> int:
 
     from nexq_ui.overlay.link import SidecarLink
     from nexq_ui.overlay.shell import OverlayShell
-    from nexq_ui.settings import SettingsStore, SettingsWindow
+    from nexq_ui.library import LibraryWindow
+    from nexq_ui.launcher import LauncherWindow
+    from nexq_ui.settings import SettingsStore, SettingsWindow, make_open_settings_handler
     from nexq_ui.sidecar_supervisor import SidecarSupervisor, default_sidecar_command
     from nexq_ui.tray import (
         TrayIcon,
@@ -105,6 +121,12 @@ def main(argv: list[str] | None = None) -> int:
 
     overlay = OverlayShell()
     settings = SettingsWindow(store=SettingsStore())
+    library = LibraryWindow()
+    launcher = LauncherWindow(
+        client=None,
+        on_open_settings=make_open_settings_handler(settings=settings),
+        on_open_library=lambda: library.show(),
+    )
     supervisor: SidecarSupervisor | None = None
     link: SidecarLink | None = None
     if port is None:
@@ -134,9 +156,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     if link is not None:
         link.on_status(lambda status: sync_meeting_state(tray, link, status))
+        link.on_status(_on_link_connected(launcher, link))
         sync_meeting_state(tray, link, link.status)
     tray.show()
     overlay.show()
+    launcher.show()
     try:
         return app.exec()
     finally:
@@ -145,6 +169,8 @@ def main(argv: list[str] | None = None) -> int:
         if link is not None:
             link.close()
         settings.close()
+        library.close()
+        launcher.close()
         tray.hide()
 
 

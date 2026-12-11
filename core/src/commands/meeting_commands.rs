@@ -976,8 +976,9 @@ pub async fn list_meetings(
     let limit = limit.unwrap_or(50);
     let offset = offset.unwrap_or(0);
 
-    let summaries = meetings::list_meetings(db.connection(), limit, offset)
-        .map_err(UserError::db_read)?;
+    let summaries =
+        meetings::list_meetings(db.connection(), limit, offset, None, None, None)
+            .map_err(UserError::db_read)?;
 
     serde_json::to_string(&summaries).map_err(UserError::internal)
 }

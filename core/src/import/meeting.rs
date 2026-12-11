@@ -272,7 +272,7 @@ mod tests {
     fn an_imported_meeting_is_listed_like_any_other_and_found_by_its_words() {
         let conn = memory_db();
         let id = create_imported_meeting(&conn, &new(Some("Roadmap"), None), &[line(0, 2000, "We will ship the quarterly forecast soon.", None)]).unwrap();
-        let listed = meetings::list_meetings(&conn, 50, 0).unwrap();
+        let listed = meetings::list_meetings(&conn, 50, 0, None, None, None).unwrap();
         assert!(listed.iter().any(|m| m.id == id && m.segment_count == 1));
         let found = meetings::search_meetings(&conn, "forecast").unwrap();
         assert!(found.iter().any(|m| m.id == id));

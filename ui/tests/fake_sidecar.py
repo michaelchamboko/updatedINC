@@ -48,6 +48,9 @@ class FakeSidecar:
         self._workspace_counter = 0
         # Meeting ids filed in each workspace (for the delete guard and count).
         self._meetings_by_workspace: dict[str, list[str]] = {}
+        # Every meeting that has been started: id -> {id, title, start_time,
+        # workspace_id, end_time}. Finished meetings stay listed.
+        self._meetings: dict[str, dict[str, Any]] = {}
         # Library roots filed per workspace (T38): workspace_id -> [{kind, ref_id, label}].
         self._library: dict[str, list[dict[str, Any]]] = {}
         # Every library item ever added: (kind, ref_id) -> label.
@@ -412,6 +415,8 @@ class FakeSidecar:
             return self._suggest_memory(id_, params)
         if verb == "resolve_memory":
             return self._resolve_memory(id_, params)
+        if verb == "list_meetings":
+            return self._list_meetings(id_, params)
         if verb == "workspaces":
             return self._workspaces_verb(id_, params)
         if verb == "create_workspace":
@@ -464,6 +469,13 @@ class FakeSidecar:
         self._meeting_title = title
         self._meeting_workspace_id = workspace_id
         self._meeting_start_time = _now_rfc3339()
+        self._meetings[self._meeting_id] = {
+            "id": self._meeting_id,
+            "title": self._meeting_title,
+            "start_time": self._meeting_start_time,
+            "workspace_id": self._meeting_workspace_id,
+            "end_time": None,
+        }
         if workspace_id is not None and workspace_id in self._workspaces:
             self._meetings_by_workspace.setdefault(workspace_id, []).append(
                 self._meeting_id
@@ -492,10 +504,14 @@ class FakeSidecar:
             ).to_line()
         meeting_id = self._meeting_id
         ws_id = self._meeting_workspace_id
+        end_time = _now_rfc3339()
         self._meeting_id = None
         self._meeting_title = ""
         self._meeting_workspace_id = None
         self._meeting_start_time = ""
+        record = self._meetings.get(meeting_id)
+        if record is not None:
+            record["end_time"] = end_time
         if ws_id is not None:
             listed = self._meetings_by_workspace.get(ws_id)
             if listed is not None and meeting_id in listed:
@@ -504,7 +520,7 @@ class FakeSidecar:
         return Response(
             id=id_,
             ok=True,
-            result={"meeting_id": meeting_id, "end_time": _now_rfc3339()},
+            result={"meeting_id": meeting_id, "end_time": end_time},
         ).to_line()
 
     def _emit_capture_start(self) -> None:
@@ -748,6 +764,39 @@ class FakeSidecar:
                     self._emit_memory_changed(ws)
                     return Response(id=id_, ok=True, result={}).to_line()
         return _fail(id_, "memory.notFound", f"memory item {item_id} is not known").to_line()
+
+    def add_meeting(
+        self,
+        meeting_id: str,
+        title: str,
+        start_time: str,
+        workspace_id: str | None = None,
+        *,
+        end_time: str | None = None,
+    ) -> None:
+        """Seed a finished meeting record (tests only)."""
+        self._meetings[meeting_id] = {
+            "id": meeting_id,
+            "title": title,
+            "start_time": start_time,
+            "workspace_id": workspace_id,
+            "end_time": end_time,
+        }
+
+    def _list_meetings(self, id_: Any, params: dict[str, Any]) -> str:
+        """List meetings, newest first, filtered by workspace and start date."""
+        workspace = params.get("workspace_id")
+        after = params.get("after")
+        before = params.get("before")
+        listed = [
+            m
+            for m in self._meetings.values()
+            if (workspace is None or m["workspace_id"] == workspace)
+            and (after is None or str(m["start_time"])[:10] >= after)
+            and (before is None or str(m["start_time"])[:10] <= before)
+        ]
+        listed.sort(key=lambda m: str(m["start_time"]), reverse=True)
+        return Response(id=id_, ok=True, result={"meetings": listed}).to_line()
 
     # --- T36: workspace CRUD, mirroring core/src/facade.rs ---
 

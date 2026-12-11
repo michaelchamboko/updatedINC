@@ -117,6 +117,26 @@ def test_workspaces_lists_created_and_hides_archived_by_default(
         assert any(w["id"] == first_id and w["archived"] for w in listed["workspaces"])
 
 
+def test_list_meetings_filters_by_workspace_and_date(fake_sidecar: FakeSidecar) -> None:
+    with FacadeClient(fake_sidecar.port) as client:
+        client.handshake()
+        made = client.create_workspace("First")
+        first_id = made["workspace"]["id"]
+        client.create_workspace("Second")
+        fake_sidecar.add_meeting("m1", "First", "2026-03-01T09:00:00+00:00", first_id)
+        fake_sidecar.add_meeting("m2", "Second", "2026-03-05T10:00:00+00:00", first_id)
+        fake_sidecar.add_meeting("m3", "Third", "2026-03-03T11:00:00+00:00", "general")
+
+        by_workspace = client.list_meetings(workspace_id=first_id)
+        assert [m["title"] for m in by_workspace["meetings"]] == ["Second", "First"]
+
+        by_date = client.list_meetings(after="2026-03-02", before="2026-03-04")
+        assert [m["title"] for m in by_date["meetings"]] == ["Third"]
+
+        none = client.list_meetings(workspace_id="nope")
+        assert none["meetings"] == []
+
+
 def test_create_workspace_refuses_a_blank_name(fake_sidecar: FakeSidecar) -> None:
     with FacadeClient(fake_sidecar.port) as client:
         with pytest.raises(FacadeError) as excinfo:

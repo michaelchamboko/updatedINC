@@ -227,6 +227,23 @@ class FacadeClient:
         """List the chat threads of a workspace; returns {"chats": [...]}."""
         return self.request("list_chats", {"workspace_id": workspace_id})
 
+    def list_meetings(
+        self,
+        workspace_id: str | None = None,
+        after: str | None = None,
+        before: str | None = None,
+    ) -> Any:
+        """List meetings, newest first, optionally filtered by workspace and
+        start date (``after`` / ``before`` as ``YYYY-MM-DD``)."""
+        params: dict[str, str] = {}
+        if workspace_id is not None:
+            params["workspace_id"] = workspace_id
+        if after is not None:
+            params["after"] = after
+        if before is not None:
+            params["before"] = before
+        return self.request("list_meetings", params or None)
+
     def create_workspace_chat(
         self,
         workspace_id: str,
