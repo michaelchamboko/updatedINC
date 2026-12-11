@@ -24,6 +24,7 @@ use crate::import::{decode, ImportParams, ProviderChoice};
 use crate::jobs::{self, JobKind};
 use crate::workspace_chat::hub::{ChatHub, Wake};
 use crate::workspace_chat::ops;
+use crate::workspace_chat::store as chat_store;
 use crate::workspace_chat::runtime;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -938,6 +939,8 @@ impl Facade {
             "start_import" => self.start_import(id, &params),
             "probe_media_file" => self.probe_media_file(id, &params),
             "export_meeting" => self.export_meeting(id, &params),
+            "list_chats" => self.list_chats(id, &params),
+            "create_chat" => self.create_chat(id, &params),
             "" => error_response(id, "bad_request", "missing verb"),
             other => error_response(id, "unknown_verb", &format!("unknown verb: {other}")),
         }
@@ -1136,6 +1139,73 @@ impl Facade {
                 error: None,
             },
             Err(e) => error_response(id, &e.code, &e.message),
+        }
+    }
+
+    /// `list_chats`: the chat threads of one workspace, newest first.
+    fn list_chats(&mut self, id: Value, params: &Value) -> Response {
+        let asked = match params.get("workspace_id").and_then(Value::as_str) {
+            Some(asked) if !asked.is_empty() => asked,
+            _ => return error_response(id, "bad_request", "missing workspace id"),
+        };
+        let mgr = match self.db_lock() {
+            Ok(mgr) => mgr,
+            Err(e) => return error_response(id, &e.code, &e.message),
+        };
+        let conn = mgr.connection();
+        let chats = match chat_store::list_chats(conn, asked) {
+            Ok(chats) => chats,
+            Err(e) => return error_response(id, &e.code, &e.message),
+        };
+        Response {
+            id,
+            ok: true,
+            result: Some(json!({ "chats": chats })),
+            error: None,
+        }
+    }
+
+    /// `create_chat`: start a chat thread in a workspace; returns the thread.
+    fn create_chat(&mut self, id: Value, params: &Value) -> Response {
+        let asked = match params.get("workspace_id").and_then(Value::as_str) {
+            Some(asked) if !asked.is_empty() => asked,
+            _ => return error_response(id, "bad_request", "missing workspace id"),
+        };
+        let provider = params
+            .get("provider")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        let model = params
+            .get("model")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        let effort = params
+            .get("effort")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        let mgr = match self.db_lock() {
+            Ok(mgr) => mgr,
+            Err(e) => return error_response(id, &e.code, &e.message),
+        };
+        let conn = mgr.connection();
+        let chat = match chat_store::create_chat(
+            conn,
+            asked,
+            provider.as_deref(),
+            model.as_deref(),
+            effort.as_deref(),
+        ) {
+            Ok(chat) => chat,
+            Err(e) => return error_response(id, &e.code, &e.message),
+        };
+        Response {
+            id,
+            ok: true,
+            result: Some(json!({ "chat": chat })),
+            error: None,
         }
     }
 
@@ -4269,6 +4339,92 @@ mod tests {
         let general = facade.handle_line(r#"{"id":"1","verb":"delete_workspace","params":{"id":"general","mode":"delete"}}"#).unwrap();
         assert_eq!(parse(&general)["ok"], false);
         assert_eq!(parse(&general)["error"]["code"], "workspace.generalCantDelete");
+    }
+
+    #[test]
+    fn list_chats_lists_the_workspace_threads_scoped_by_workspace() {
+        let mut facade = db_facade();
+        let a = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"A"}}"#).unwrap()));
+        let b = parse_workspace(&parse(&facade.handle_line(r#"{"id":"2","verb":"create_workspace","params":{"name":"B"}}"#).unwrap()));
+        let c = parse_workspace(&parse(&facade.handle_line(r#"{"id":"3","verb":"create_workspace","params":{"name":"C"}}"#).unwrap()));
+        let aid = a["id"].as_str().unwrap();
+        let bid = b["id"].as_str().unwrap();
+        let cid = c["id"].as_str().unwrap();
+        let c1 = parse(&facade.handle_line(&format!(r#"{{"id":"4","verb":"create_chat","params":{{"workspace_id":"{}"}}}}"#, aid)).unwrap());
+        let c2 = parse(&facade.handle_line(&format!(r#"{{"id":"5","verb":"create_chat","params":{{"workspace_id":"{}"}}}}"#, aid)).unwrap());
+        let c3 = parse(&facade.handle_line(&format!(r#"{{"id":"6","verb":"create_chat","params":{{"workspace_id":"{}"}}}}"#, bid)).unwrap());
+        let ids = |v: &Value| {
+            v.get("result")
+                .and_then(|r| r.get("chats"))
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c["id"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        let listed_a = ids(&parse(&facade.handle_line(&format!(r#"{{"id":"7","verb":"list_chats","params":{{"workspace_id":"{}"}}}}"#, aid)).unwrap()));
+        assert_eq!(listed_a.len(), 2);
+        assert!(listed_a.contains(&c1["result"]["chat"]["id"].as_str().unwrap().to_string()));
+        assert!(listed_a.contains(&c2["result"]["chat"]["id"].as_str().unwrap().to_string()));
+        let listed_b = ids(&parse(&facade.handle_line(&format!(r#"{{"id":"8","verb":"list_chats","params":{{"workspace_id":"{}"}}}}"#, bid)).unwrap()));
+        assert_eq!(listed_b, vec![c3["result"]["chat"]["id"].as_str().unwrap().to_string()]);
+        let listed_c = ids(&parse(&facade.handle_line(&format!(r#"{{"id":"9","verb":"list_chats","params":{{"workspace_id":"{}"}}}}"#, cid)).unwrap()));
+        assert!(listed_c.is_empty());
+    }
+
+    #[test]
+    fn create_chat_creates_a_thread_in_the_workspace() {
+        let mut facade = db_facade();
+        let ws = parse_workspace(&parse(&facade.handle_line(r#"{"id":"1","verb":"create_workspace","params":{"name":"A"}}"#).unwrap()));
+        let id = ws["id"].as_str().unwrap();
+        let made = parse(&facade.handle_line(&serde_json::to_string(&json!({
+            "id": "2",
+            "verb": "create_chat",
+            "params": {
+                "workspace_id": id,
+                "provider": "claude",
+                "model": "opus",
+                "effort": "deep",
+            }
+        })).unwrap()).unwrap());
+        let chat = made["result"]["chat"].clone();
+        assert_eq!(chat["workspace_id"], id);
+        assert_eq!(chat["provider"], "claude");
+        assert_eq!(chat["model"], "opus");
+        assert_eq!(chat["effort"], "deep");
+        assert_eq!(chat["depth"], "balanced");
+        assert_eq!(chat["title"], "");
+        assert_eq!(chat["message_count"], 0);
+        let listed = parse(&facade.handle_line(&serde_json::to_string(&json!({
+            "id": "3",
+            "verb": "list_chats",
+            "params": {"workspace_id": id},
+        })).unwrap()).unwrap());
+        assert_eq!(listed["result"]["chats"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn create_chat_refuses_a_missing_or_blank_workspace() {
+        let mut facade = db_facade();
+        let none = facade.handle_line(r#"{"id":"1","verb":"create_chat","params":{}}"#).unwrap();
+        assert_eq!(parse(&none)["ok"], false);
+        assert_eq!(parse(&none)["error"]["code"], "bad_request");
+        let blank = facade.handle_line(r#"{"id":"2","verb":"create_chat","params":{"workspace_id":"  "}}"#).unwrap();
+        assert_eq!(parse(&blank)["ok"], false);
+        let unknown = facade.handle_line(r#"{"id":"3","verb":"create_chat","params":{"workspace_id":"nope"}}"#).unwrap();
+        assert_eq!(parse(&unknown)["ok"], false);
+    }
+
+    #[test]
+    fn list_chats_refuses_a_missing_or_blank_workspace() {
+        let mut facade = db_facade();
+        let none = facade.handle_line(r#"{"id":"1","verb":"list_chats","params":{}}"#).unwrap();
+        assert_eq!(parse(&none)["ok"], false);
+        assert_eq!(parse(&none)["error"]["code"], "bad_request");
+        let blank = facade.handle_line(r#"{"id":"2","verb":"list_chats","params":{"workspace_id":""}}"#).unwrap();
+        assert_eq!(parse(&blank)["ok"], false);
+        assert_eq!(parse(&blank)["error"]["code"], "bad_request");
     }
 
     #[test]

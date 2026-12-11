@@ -223,6 +223,27 @@ class FacadeClient:
         """Cancel an in-flight answer; returns {answer_id, cancelled}."""
         return self.request("cancel_answer", {"answer_id": answer_id})
 
+    def list_workspace_chats(self, workspace_id: str) -> Any:
+        """List the chat threads of a workspace; returns {"chats": [...]}."""
+        return self.request("list_chats", {"workspace_id": workspace_id})
+
+    def create_workspace_chat(
+        self,
+        workspace_id: str,
+        provider: str | None = None,
+        model: str | None = None,
+        effort: str | None = None,
+    ) -> Any:
+        """Start a chat thread in a workspace; returns {"chat": {...}}."""
+        params: dict[str, Any] = {"workspace_id": workspace_id}
+        if provider is not None:
+            params["provider"] = provider
+        if model is not None:
+            params["model"] = model
+        if effort is not None:
+            params["effort"] = effort
+        return self.request("create_chat", params)
+
     def export_meeting(
         self, meeting_id: str, workspace_id: str, extension: str = "md"
     ) -> Any:

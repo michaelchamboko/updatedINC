@@ -267,6 +267,7 @@ class FakeSidecar:
                 "cancelled": False,
                 "error": None,
                 "text": text,
+                "sources": session.get("sources", []),
             },
         )
         return True
@@ -284,6 +285,7 @@ class FakeSidecar:
                 "cancelled": True,
                 "error": None,
                 "text": None,
+                "sources": session.get("sources", []),
             },
         )
         return True
@@ -614,6 +616,17 @@ class FakeSidecar:
         answer_id = f"ans-{self._answer_counter}"
         # Stub provider: deterministic, no cloud credentials (T23 routes real ones).
         text = f"Stub answer: {question}"
+        # Provenance: a workspace-scoped answer rests on what retrieval found.
+        sources: list[dict[str, object]] = []
+        if workspace_id is not None:
+            sources = [
+                {
+                    "kind": "document",
+                    "ref_id": "d1",
+                    "title": "Pricing plan",
+                    "snippet": "the budget was agreed",
+                }
+            ]
         self._answers.append(
             {
                 "id": answer_id,
@@ -623,6 +636,7 @@ class FakeSidecar:
                 "status": "streaming",
                 "text": text,
                 "error": None,
+                "sources": sources,
             }
         )
         return Response(id=id_, ok=True, result={"answer_id": answer_id}).to_line()

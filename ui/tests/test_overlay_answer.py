@@ -367,3 +367,34 @@ def test_error_end_shows_a_message_without_dropping_the_transcript(
         ], "the transcript stays intact when the answer fails"
     finally:
         link.close()
+
+
+def test_workspace_answer_shows_its_sources_through_the_shell(
+    qapp, fake_sidecar: FakeSidecar
+) -> None:
+    """A workspace-scoped ask streams an answer whose provenance sources render."""
+    shell = OverlayShell()
+    link = SidecarLink(fake_sidecar.port)
+    shell.set_link(link)
+    link.start()
+    try:
+        _wait_status(link, STATUS_CONNECTED)
+        client = link.client
+        assert client is not None
+        events: queue.Queue[Event] = queue.Queue()
+        client.on_event(events.put)
+        result = client.ask("What was agreed?", workspace_id="w1")
+        answer_id = result["answer_id"]
+        assert fake_sidecar.stream_answer(answer_id)
+        end = _wait_answer_end(events)
+        qapp.processEvents()
+        assert end.cancelled is False
+        assert end.text == "Stub answer: What was agreed?"
+        assert [source["title"] for source in end.sources] == ["Pricing plan"]
+        state = shell.answer.state()
+        assert state.status == STATUS_FINAL
+        assert [source["title"] for source in state.sources] == ["Pricing plan"]
+        label = shell.answer._sources_label.text()
+        assert "Pricing plan" in label
+    finally:
+        link.close()

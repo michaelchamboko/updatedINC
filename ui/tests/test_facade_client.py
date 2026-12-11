@@ -1091,3 +1091,98 @@ def test_export_meeting_passes_the_requested_extension_through(fake_sidecar: Fak
         result = client.export_meeting("m1", "w1", "srt")
         assert result == {"path": "/exports/Sync.srt"}
     assert received["extension"] == "srt"
+
+
+# --- T50: workspace chat threads over the Facade ---
+
+
+def test_list_workspace_chats_returns_the_workspace_threads(fake_sidecar: FakeSidecar) -> None:
+    received: dict[str, object] = {}
+
+    def handler(params: dict[str, object]) -> dict[str, list[object]]:
+        received.update(params)
+        return {
+            "chats": [
+                {
+                    "id": "chat-1",
+                    "workspace_id": "w1",
+                    "title": "Pricing",
+                    "provider": "claude",
+                    "model": "opus",
+                    "effort": "deep",
+                    "depth": "deep",
+                    "include_meetings": True,
+                    "message_count": 2,
+                    "created_at": 1,
+                    "updated_at": 2,
+                }
+            ]
+        }
+
+    fake_sidecar.set_handler("list_chats", handler)
+    with FacadeClient(fake_sidecar.port) as client:
+        result = client.list_workspace_chats("w1")
+    assert result == {
+        "chats": [
+            {
+                "id": "chat-1",
+                "workspace_id": "w1",
+                "title": "Pricing",
+                "provider": "claude",
+                "model": "opus",
+                "effort": "deep",
+                "depth": "deep",
+                "include_meetings": True,
+                "message_count": 2,
+                "created_at": 1,
+                "updated_at": 2,
+            }
+        ]
+    }
+    assert received == {"workspace_id": "w1"}
+
+
+def test_create_workspace_chat_makes_a_thread(fake_sidecar: FakeSidecar) -> None:
+    received: dict[str, object] = {}
+
+    def handler(params: dict[str, object]) -> dict[str, object]:
+        received.update(params)
+        return {
+            "chat": {
+                "id": "chat-1",
+                "workspace_id": "w1",
+                "title": "",
+                "provider": "claude",
+                "model": "opus",
+                "effort": "deep",
+                "depth": "balanced",
+                "include_meetings": True,
+                "message_count": 0,
+                "created_at": 1,
+                "updated_at": 2,
+            }
+        }
+
+    fake_sidecar.set_handler("create_chat", handler)
+    with FacadeClient(fake_sidecar.port) as client:
+        result = client.create_workspace_chat("w1", provider="claude", model="opus", effort="deep")
+    assert result["chat"]["id"] == "chat-1"
+    assert received == {
+        "workspace_id": "w1",
+        "provider": "claude",
+        "model": "opus",
+        "effort": "deep",
+    }
+
+
+def test_create_workspace_chat_omits_unset_fields(fake_sidecar: FakeSidecar) -> None:
+    received: dict[str, object] = {}
+
+    def handler(params: dict[str, object]) -> dict[str, object]:
+        received.update(params)
+        return {"chat": {"id": "chat-1", "workspace_id": "w1"}}
+
+    fake_sidecar.set_handler("create_chat", handler)
+    with FacadeClient(fake_sidecar.port) as client:
+        client.create_workspace_chat("w1")
+    assert received == {"workspace_id": "w1"}
