@@ -27,6 +27,10 @@ pub struct JobRunner {
 }
 
 impl JobRunner {
+    pub fn new(engine: Arc<Engine>) -> Self {
+        Self { engine, wake: Notify::new() }
+    }
+
     pub fn engine(&self) -> &Arc<Engine> {
         &self.engine
     }
@@ -35,6 +39,13 @@ impl JobRunner {
     pub fn wake(&self) {
         self.wake.notify_one();
     }
+}
+
+/// Test-only: install a runner as the global so facade `start_import` can
+/// enqueue a job without the app's start-up loop.
+#[cfg(test)]
+pub(crate) fn install_for_test(runner: Arc<JobRunner>) {
+    let _ = RUNNER.set(runner);
 }
 
 static RUNNER: OnceLock<Arc<JobRunner>> = OnceLock::new();

@@ -1038,29 +1038,43 @@ pub fn run_headless() {
     app_state.rag = Some(std::sync::Arc::new(std::sync::Mutex::new(rag::RagManager::new(rag::config::RagConfig::default()))));
 
     let events: crate::events::EventSink = std::sync::Arc::new(crate::events::NullEvents);
-    let _ = app_state.app_handle.set(events);
+    let _ = app_state.app_handle.set(events.clone());
     state::install_shared(std::sync::Arc::new(app_state));
     log::info!("NexQ Native headless Sidecar ready");
 
     // T11: serve the Facade on localhost so the PySide6 UI is a pure client.
     // One connection at a time (the UI is the single client). Port goes to the
     // parent on stdout as one JSON line before we block on accept.
-    match facade::FacadeTcp::bind_localhost() {
-        Ok(mut server) => {
-            server.with_db(facade_db);
-            server.with_personal_sources(Some(facade_personal_sources));
-            server.with_context(facade_context);
-            server.with_hub(Some(facade_hub));
-            server.with_meeting_active(Some(std::sync::Arc::new(move || {
-                meeting_active.load(std::sync::atomic::Ordering::SeqCst)
-            })));
-            server.with_llm(facade_llm);
-            server.report_port();
-            log::info!("Facade listening on 127.0.0.1:{}", server.port());
-            server.run();
-        }
+    // The job runner (imports, retranscribe, speakers) needs a tokio runtime;
+    // run it together with the blocking accept loop inside one runtime.
+    let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        Ok(rt) => rt,
         Err(err) => {
-            log::error!("Facade TCP bind failed: {err}");
+            log::error!("could not start the Sidecar runtime: {err}");
+            return;
         }
+    };
+    let result = rt.block_on(async {
+        // Jobs the last run left queued or running are resumed here, so an
+        // import interrupted by a shutdown can be retried.
+        jobs::runner::attach(&events);
+        let mut server = facade::FacadeTcp::bind_localhost()?;
+        server.with_db(facade_db);
+        server.with_personal_sources(Some(facade_personal_sources));
+        server.with_context(facade_context);
+        server.with_hub(Some(facade_hub));
+        server.with_meeting_active(Some(std::sync::Arc::new(move || {
+            meeting_active.load(std::sync::atomic::Ordering::SeqCst)
+        })));
+        server.with_llm(facade_llm);
+        server.report_port();
+        log::info!("Facade listening on 127.0.0.1:{}", server.port());
+        // The accept loop blocks: serve it on a blocking thread so the runtime keeps
+        // polling the job runner and any other async work.
+        let _shutdown = tokio::task::spawn_blocking(move || server.run()).await.unwrap_or(false);
+        Ok::<(), std::io::Error>(())
+    });
+    if let Err(err) = result {
+        log::error!("Facade server stopped: {err}");
     }
 }

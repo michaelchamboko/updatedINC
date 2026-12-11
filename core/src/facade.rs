@@ -20,13 +20,17 @@ use crate::workspace::{documents, purge, store};
 use crate::workspace::library::{self, LibrarySnapshot};
 use crate::workspace::sources_seed;
 use crate::workspace::types::{CreateWorkspaceInput, DeleteMode, ItemKind, WorkspacePatch};
+use crate::import::{decode, ImportParams, ProviderChoice};
+use crate::jobs::{self, JobKind};
 use crate::workspace_chat::hub::{ChatHub, Wake};
 use crate::workspace_chat::ops;
 use crate::workspace_chat::runtime;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 /// Protocol revision this Sidecar speaks.
@@ -711,6 +715,94 @@ impl Facade {
         }
     }
 
+    /// `start_import`: queue a recording to be imported as a past meeting. The
+    /// meeting appears in the list once the job is done; a bad file or a wrong
+    /// date is reported for that file right away.
+    fn start_import(&mut self, id: Value, params: &Value) -> Response {
+        let path = match params.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            Some(p) => p.to_string(),
+            None => return error_response(id, "bad_request", "missing path"),
+        };
+        match media_file(&path) {
+            Ok(_) => {}
+            Err(e) => return error_response(id, &e.code, &e.message),
+        }
+        let start = match params.get("start_time").and_then(Value::as_str) {
+            Some(s) if !s.is_empty() => match DateTime::parse_from_rfc3339(s) {
+                Ok(t) => t.with_timezone(&Utc).to_rfc3339(),
+                Err(_) => return error_response(id, "import.badDate", "when it was recorded could not be read"),
+            },
+            Some(_) | None => return error_response(id, "bad_request", "missing start_time"),
+        };
+        let language = match params.get("language").and_then(Value::as_str) {
+            Some(s) if !s.trim().is_empty() => s.trim().to_string(),
+            _ => return error_response(id, "import.pickLanguage", "pick a language for the recording"),
+        };
+        let title = params
+            .get("title")
+            .and_then(Value::as_str)
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        let workspace_id = params
+            .get("workspace_id")
+            .and_then(Value::as_str)
+            .filter(|w| !w.is_empty())
+            .map(str::to_string);
+        let provider = match params.get("provider").and_then(Value::as_str) {
+            Some(p) if !p.is_empty() => p.to_string(),
+            Some(_) | None => return error_response(id, "bad_request", "missing provider"),
+        };
+        let model = params.get("model").and_then(Value::as_str).map(str::to_string);
+        let import_params = ImportParams {
+            source_path: path,
+            title,
+            start_time: start,
+            duration_ms: None,
+            workspace_id,
+            language,
+            provider: ProviderChoice { id: provider.clone(), model },
+        };
+        let value = match serde_json::to_value(&import_params) {
+            Ok(v) => v,
+            Err(e) => return error_response(id, "internal", &format!("import settings could not be read: {e}")),
+        };
+        let Some(runner) = jobs::runner::global() else {
+            return error_response(id, "import.unavailable", "the import pipeline is not ready");
+        };
+        let job = match runner.engine().enqueue(JobKind::Import, Some(&provider), &value) {
+            Ok(j) => j,
+            Err(e) => return error_response(id, &e.code, &e.message),
+        };
+        runner.wake();
+        Response {
+            id,
+            ok: true,
+            result: Some(serde_json::to_value(runner.engine().view(&job)).expect("job view serialises")),
+            error: None,
+        }
+    }
+
+    /// `probe_media_file`: what the dialog shows about a file before it is added.
+    fn probe_media_file(&mut self, id: Value, params: &Value) -> Response {
+        let path = match params.get("path").and_then(Value::as_str) {
+            Some(p) => p,
+            None => return error_response(id, "bad_request", "missing path"),
+        };
+        let file = match media_file(path) {
+            Ok(f) => f,
+            Err(e) => return error_response(id, &e.code, &e.message),
+        };
+        match decode::probe(file).map_err(UserError::from) {
+            Ok(info) => Response {
+                id,
+                ok: true,
+                result: Some(serde_json::to_value(&info).expect("media info serialises")),
+                error: None,
+            },
+            Err(e) => error_response(id, "import.cannotReadFile", &e.message),
+        }
+    }
+
     /// The database for workspace verbs; `unavailable` when the Sidecar did
     /// not open one. The guard is held for the whole call so a
     /// read-modify-write stays in one transaction.
@@ -788,6 +880,8 @@ impl Facade {
             "set_provider" => self.set_provider(id, &params),
             "test_connection" => self.test_connection(id, &params),
             "get_automatic_model" => self.get_automatic_model(id, &params),
+            "start_import" => self.start_import(id, &params),
+            "probe_media_file" => self.probe_media_file(id, &params),
             "" => error_response(id, "bad_request", "missing verb"),
             other => error_response(id, "unknown_verb", &format!("unknown verb: {other}")),
         }
@@ -1733,6 +1827,45 @@ impl Facade {
 /// RFC3339 timestamp with whole seconds and `+00:00` (matches the wire goldens).
 fn now_rfc3339() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+}
+
+/// A path the dialog or a drop gave, checked to be a media file that exists on a local drive.
+fn media_file(path: &str) -> Result<&Path, UserError> {
+    if !decode::is_media_path(path) {
+        return Err(UserError::new("import.notMedia").with("formats", decode::SUPPORTED_FORMATS));
+    }
+    // The webview can hand over any string: no network shares and no device paths.
+    if !is_local_drive_path(path) {
+        return Err(UserError::new("import.notLocalDrive"));
+    }
+    let file = Path::new(path);
+    if !file.is_file() {
+        return Err(UserError::new("import.fileGone"));
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn is_local_drive_path(path: &str) -> bool {
+    let p = Path::new(path);
+    if !p.is_absolute() {
+        return false;
+    }
+    let starts_with_slash_pair = {
+        let mut c = path.chars();
+        matches!((c.next(), c.next()), (Some('\\' | '/'), Some('\\' | '/')))
+    };
+    if starts_with_slash_pair {
+        return false;
+    }
+    // After the slash-pair and device-path rejections above, a Prefix component
+    // is an ordinary drive letter (`C:\...`), never a share or device path.
+    matches!(p.components().next(), Some(std::path::Component::Prefix(_)))
+}
+
+#[cfg(not(windows))]
+fn is_local_drive_path(path: &str) -> bool {
+    Path::new(path).is_absolute()
 }
 
 /// Emit one `answer_token` event (golden facade_event_answer_token.json).
@@ -4491,6 +4624,190 @@ mod tests {
             .handle_line(r#"{"id":"a4","verb":"get_automatic_model","params":{"provider":"ollama"}}"#)
             .unwrap();
         assert_eq!(parse(&out)["result"], Value::Null);
+    }
+
+    // --- T48: import recordings over the Facade ---
+
+    #[test]
+    fn start_import_rejects_a_file_that_is_not_audio_or_video() {
+        let mut facade = Facade::new();
+        let dir = std::env::temp_dir().join(format!("nexq-facade-import-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let doc = dir.join("notes.pdf");
+        std::fs::write(&doc, b"not audio").unwrap();
+        let req = serde_json::json!({
+            "id": "i1",
+            "verb": "start_import",
+            "params": {
+                "path": doc,
+                "start_time": "2026-03-14T15:00:00+00:00",
+                "language": "en-US",
+                "provider": "deepgram",
+            },
+        });
+        let out = facade.handle_line(&serde_json::to_string(&req).unwrap()).unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "import.notMedia");
+    }
+
+    #[test]
+    fn start_import_rejects_a_missing_file() {
+        let mut facade = Facade::new();
+        let req = serde_json::json!({
+            "id": "i2",
+            "verb": "start_import",
+            "params": {
+                "path": "C:\\no\\such\\file.wav",
+                "start_time": "2026-03-14T15:00:00+00:00",
+                "language": "en-US",
+                "provider": "deepgram",
+            },
+        });
+        let out = facade.handle_line(&serde_json::to_string(&req).unwrap()).unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], false);
+        assert!(
+            value["error"]["code"] == "import.notMedia" || value["error"]["code"] == "import.fileGone",
+            "{value}"
+        );
+    }
+
+    #[test]
+    fn start_import_rejects_a_bad_date_and_an_empty_language() {
+        let dir = std::env::temp_dir().join(format!("nexq-facade-date-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let audio = dir.join("a.wav");
+        std::fs::write(&audio, b"placeholder").unwrap();
+        let mut facade = Facade::new();
+        let req = serde_json::json!({
+            "id": "i3",
+            "verb": "start_import",
+            "params": {
+                "path": audio,
+                "start_time": "not-a-date",
+                "language": "en-US",
+                "provider": "deepgram",
+            },
+        });
+        let out = facade.handle_line(&serde_json::to_string(&req).unwrap()).unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "import.badDate");
+
+        let req = serde_json::json!({
+            "id": "i4",
+            "verb": "start_import",
+            "params": {
+                "path": audio,
+                "start_time": "2026-03-14T15:00:00+00:00",
+                "language": "",
+                "provider": "deepgram",
+            },
+        });
+        let out = facade.handle_line(&serde_json::to_string(&req).unwrap()).unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "import.pickLanguage");
+    }
+
+    #[test]
+    fn start_import_queues_an_import_job_and_reports_it() {
+        use crate::jobs::store;
+        let conn = std::sync::Mutex::new(rusqlite::Connection::open_in_memory().unwrap());
+        {
+            let c = conn.lock().unwrap();
+            c.execute_batch("CREATE TABLE IF NOT EXISTS meetings (id TEXT PRIMARY KEY)").unwrap();
+            store::migrate(&c).unwrap();
+        }
+        let db: Arc<dyn crate::jobs::engine::JobDb> = Arc::new(conn);
+        let engine = Arc::new(crate::jobs::engine::Engine::new(
+            db,
+            Arc::new(|| false),
+            Arc::new(|_| {}),
+            Arc::new(|_| Err(crate::jobs::engine::JobError::Cancelled)),
+        ));
+        let runner = Arc::new(crate::jobs::runner::JobRunner::new(engine));
+        crate::jobs::runner::install_for_test(runner);
+
+        let dir = std::env::temp_dir().join(format!("nexq-facade-import-ok-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let audio = dir.join("planning.wav");
+        std::fs::write(&audio, b"placeholder").unwrap();
+
+        let mut facade = Facade::new();
+        let req = serde_json::json!({
+            "id": "i7",
+            "verb": "start_import",
+            "params": {
+                "path": audio,
+                "title": "Planning call",
+                "start_time": "2026-03-14T15:00:00+00:00",
+                "language": "en-US",
+                "provider": "deepgram",
+            },
+        });
+        let out = facade.handle_line(&serde_json::to_string(&req).unwrap()).unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], true, "{value}");
+        let job_id = value["result"]["id"].as_str().expect("job id").to_string();
+        assert!(!job_id.is_empty());
+        assert_eq!(value["result"]["kind"], "import");
+
+        let runner = crate::jobs::runner::global().expect("runner installed");
+        let jobs = runner.engine().open_jobs();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].id, job_id);
+        assert_eq!(jobs[0].kind, crate::jobs::JobKind::Import);
+    }
+
+    #[test]
+    fn probe_media_file_reports_a_common_audio_file() {
+        let dir = std::env::temp_dir().join(format!("nexq-facade-probe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = dir.join("song.wav");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 16_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&wav, spec).unwrap();
+        for _ in 0..16_000 {
+            writer.write_sample(0).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        let mut facade = Facade::new();
+        let req = serde_json::json!({
+            "id": "p1",
+            "verb": "probe_media_file",
+            "params": { "path": wav },
+        });
+        let out = facade.handle_line(&serde_json::to_string(&req).unwrap()).unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], true, "{value}");
+        assert_eq!(value["result"]["format"], "WAV");
+        assert!(value["result"]["file_name"].as_str().unwrap().ends_with(".wav"));
+        assert!(value["result"]["size_bytes"].as_u64().unwrap() > 0);
+    }
+
+    #[test]
+    fn probe_media_file_rejects_a_file_that_is_not_audio() {
+        let mut facade = Facade::new();
+        let dir = std::env::temp_dir().join(format!("nexq-facade-probe-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let doc = dir.join("notes.pdf");
+        std::fs::write(&doc, b"not audio").unwrap();
+        let req = serde_json::json!({
+            "id": "p2",
+            "verb": "probe_media_file",
+            "params": { "path": doc },
+        });
+        let out = facade.handle_line(&serde_json::to_string(&req).unwrap()).unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["error"]["code"], "import.notMedia");
     }
 
 }
