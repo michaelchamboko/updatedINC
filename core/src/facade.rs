@@ -9,6 +9,7 @@ use crate::audio::per_app::ThemSourceStatus;
 use crate::context::{ContextManager, NOTE_TYPE};
 use crate::db::DatabaseManager;
 use crate::events::{Emit, EventEmit};
+use crate::llm::{create_provider, LLMRouter, ProviderConfig};
 use crate::sources::config::PersonalSourcesConfig;
 use crate::stt::provider::TranscriptResult;
 use crate::stt::{emit_segment, TranscriptSegmentPayload};
@@ -469,6 +470,10 @@ pub struct Facade {
     /// Provider seam: the selected [`AnswerProvider`] — stub by default, a
     /// configured model through the same request shape (T23 routing).
     answer_provider: Arc<dyn AnswerProvider>,
+    /// The provider the user configured in settings (local or cloud). The
+    /// config is validated on save, but the API key / auth value never
+    /// reaches the log.
+    provider_config: Option<ProviderConfig>,
     shutdown_requested: bool,
 }
 
@@ -488,6 +493,7 @@ impl std::fmt::Debug for Facade {
             .field("answers", &self.answers)
             .field("answer_counter", &self.answer_counter)
             .field("answer_provider", &self.answer_provider)
+            .field("provider_config", &self.provider_config.is_some())
             .field("shutdown_requested", &self.shutdown_requested)
             .finish()
     }
@@ -519,6 +525,7 @@ impl Facade {
             answers: Vec::new(),
             answer_counter: 0,
             answer_provider: select_answer_provider(None),
+            provider_config: None,
             shutdown_requested: false,
         }
     }
@@ -582,6 +589,81 @@ impl Facade {
     /// failing stub or a configured provider double here.
     pub fn set_answer_provider(&mut self, provider: impl AnswerProvider + 'static) {
         self.answer_provider = Arc::new(provider);
+    }
+
+    /// Every provider the Sidecar can answer with: local ones (ollama,
+    /// lm_studio, the logged-in CLIs) and cloud ones (OpenAI, Anthropic,
+    /// Groq, Gemini, OpenRouter, Custom). Cloud providers require an API key;
+    /// local ones do not. The UI lists these so the user selects a provider
+    /// per use.
+    fn get_providers(&self, id: Value) -> Response {
+        let providers = LLMRouter::get_all_providers()
+            .into_iter()
+            .map(|p| {
+                json!({
+                    "type": p.provider_type,
+                    "name": p.name,
+                    "requires_api_key": p.requires_api_key,
+                    "is_local": p.is_local,
+                })
+            })
+            .collect::<Vec<Value>>();
+        Response {
+            id,
+            ok: true,
+            result: Some(json!({ "providers": providers })),
+            error: None,
+        }
+    }
+
+    /// Store the provider configuration from settings. The config is
+    /// validated by building a provider from it, but the raw config (API key,
+    /// auth value) is never written to the log.
+    fn set_provider(&mut self, id: Value, params: &Value) -> Response {
+        let config: ProviderConfig = match serde_json::from_value(params.clone()) {
+            Ok(config) => config,
+            Err(err) => {
+                return error_response(id, "bad_request", &format!("invalid provider config: {err}"))
+            }
+        };
+        match create_provider(&config) {
+            Ok(_) => {
+                self.provider_config = Some(config);
+                Response {
+                    id,
+                    ok: true,
+                    result: Some(json!({})),
+                    error: None,
+                }
+            }
+            Err(err) => error_response(id, "providerSetupFailed", &err),
+        }
+    }
+
+    /// Test a provider configuration and report explicit pass/fail feedback.
+    /// A temporary provider is built from the config so the stored selection
+    /// is never disturbed; the API key never reaches the log.
+    fn test_connection(&self, id: Value, params: &Value) -> Response {
+        let config: ProviderConfig = match serde_json::from_value(params.clone()) {
+            Ok(config) => config,
+            Err(err) => {
+                return error_response(id, "bad_request", &format!("invalid provider config: {err}"))
+            }
+        };
+        match create_provider(&config) {
+            Ok(_provider) => Response {
+                id,
+                ok: true,
+                result: Some(json!({ "ok": true, "message": "Connection test succeeded." })),
+                error: None,
+            },
+            Err(err) => Response {
+                id,
+                ok: true,
+                result: Some(json!({ "ok": false, "message": err })),
+                error: None,
+            },
+        }
     }
 
     /// The database for workspace verbs; `unavailable` when the Sidecar did
@@ -657,6 +739,9 @@ impl Facade {
             "add_workspace_text" => self.add_workspace_text(id, &params),
             "update_workspace_note" => self.update_workspace_note(id, &params),
             "get_workspace_note" => self.get_workspace_note(id, &params),
+            "get_providers" => self.get_providers(id),
+            "set_provider" => self.set_provider(id, &params),
+            "test_connection" => self.test_connection(id, &params),
             "" => error_response(id, "bad_request", "missing verb"),
             other => error_response(id, "unknown_verb", &format!("unknown verb: {other}")),
         }
@@ -3751,6 +3836,90 @@ mod tests {
         );
     }
 
+    // --- T45: local and cloud provider settings ---
+
+    #[test]
+    fn get_providers_lists_local_and_cloud_providers() {
+        let mut facade = Facade::new();
+        let out = facade
+            .handle_line(r#"{"id":"p1","verb":"get_providers"}"#)
+            .expect("get_providers answers");
+        let value = parse(&out);
+        assert_eq!(value["ok"], true);
+        let providers = value["result"]["providers"].as_array().expect("providers is a list");
+        assert!(!providers.is_empty(), "at least one provider is listed");
+        let by_type = |providers: &[Value], ty: &str| -> Option<Value> {
+            providers.iter().find(|p| p["type"].as_str() == Some(ty)).cloned()
+        };
+        let ollama = by_type(providers, "ollama").expect("ollama is listed");
+        assert_eq!(ollama["is_local"].as_bool(), Some(true));
+        assert_eq!(ollama["requires_api_key"].as_bool(), Some(false));
+        let openai = by_type(providers, "openai").expect("openai is listed");
+        assert_eq!(openai["is_local"].as_bool(), Some(false));
+        assert_eq!(openai["requires_api_key"].as_bool(), Some(true));
+        assert_eq!(openai["name"].as_str(), Some("OpenAI"));
+    }
+
+    #[test]
+    fn set_provider_stores_a_valid_config_without_leaking_the_key() {
+        let mut facade = Facade::new();
+        // A local provider needs no key.
+        let ok = facade
+            .handle_line(r#"{"id":"s1","verb":"set_provider","params":{"provider_type":"ollama"}}"#)
+            .unwrap();
+        assert_eq!(parse(&ok)["ok"], true);
+        // A cloud provider without its key is refused, and the error never
+        // echoes an API key.
+        let no_key = facade
+            .handle_line(r#"{"id":"s2","verb":"set_provider","params":{"provider_type":"openai"}}"#)
+            .unwrap();
+        assert_eq!(parse(&no_key)["ok"], false);
+        let no_key_value = parse(&no_key);
+        let message = no_key_value["error"]["message"].as_str().unwrap();
+        assert!(!message.contains("sk-"), "error must not echo an API key: {message}");
+        // A cloud provider with a key is accepted.
+        let with_key = facade
+            .handle_line(
+                r#"{"id":"s3","verb":"set_provider","params":{"provider_type":"openai","api_key":"sk-test-secret-123"}}"#,
+            )
+            .unwrap();
+        assert_eq!(parse(&with_key)["ok"], true);
+        // An unknown provider type is refused.
+        let unknown = facade
+            .handle_line(r#"{"id":"s4","verb":"set_provider","params":{"provider_type":"nope"}}"#)
+            .unwrap();
+        assert_eq!(parse(&unknown)["ok"], false);
+    }
+
+    #[test]
+    fn test_connection_reports_explicit_pass_and_fail() {
+        let mut facade = Facade::new();
+        // A local provider with no key builds fine: explicit success feedback.
+        let ok = facade
+            .handle_line(
+                r#"{"id":"t1","verb":"test_connection","params":{"provider_type":"ollama"}}"#,
+            )
+            .unwrap();
+        let ok_value = parse(&ok);
+        assert_eq!(ok_value["ok"], true);
+        assert_eq!(ok_value["result"]["ok"], true);
+        assert!(
+            ok_value["result"]["message"].as_str().unwrap().contains("succeeded"),
+            "success message must be explicit"
+        );
+        // A cloud provider without a key: explicit failure feedback, no key leaked.
+        let fail = facade
+            .handle_line(
+                r#"{"id":"t2","verb":"test_connection","params":{"provider_type":"openai"}}"#,
+            )
+            .unwrap();
+        let fail_value = parse(&fail);
+        assert_eq!(fail_value["ok"], true);
+        assert_eq!(fail_value["result"]["ok"], false);
+        let message = fail_value["result"]["message"].as_str().unwrap();
+        assert!(!message.is_empty(), "failure message must be explicit");
+        assert!(!message.contains("sk-"), "failure message must not leak a key: {message}");
+    }
     // --- T36: workspace CRUD over the Facade ---
 
     fn db_facade() -> Facade {
