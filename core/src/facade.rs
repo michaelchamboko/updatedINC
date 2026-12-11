@@ -10,6 +10,7 @@ use crate::context::{ContextManager, NOTE_TYPE};
 use crate::db::DatabaseManager;
 use crate::events::{Emit, EventEmit};
 use crate::llm::{create_provider, LLMRouter, ProviderConfig};
+use crate::live_runtime::cheapest::{cheapest, CheapestInput};
 use crate::sources::config::PersonalSourcesConfig;
 use crate::stt::provider::TranscriptResult;
 use crate::stt::{emit_segment, TranscriptSegmentPayload};
@@ -474,6 +475,9 @@ pub struct Facade {
     /// config is validated on save, but the API key / auth value never
     /// reaches the log.
     provider_config: Option<ProviderConfig>,
+    /// The active LLM router, used to resolve "Automatic" model selection.
+    /// `None` when the Sidecar runs headless without an LLM router attached.
+    llm: Option<Arc<Mutex<LLMRouter>>>,
     shutdown_requested: bool,
 }
 
@@ -526,6 +530,7 @@ impl Facade {
             answer_counter: 0,
             answer_provider: select_answer_provider(None),
             provider_config: None,
+            llm: None,
             shutdown_requested: false,
         }
     }
@@ -666,6 +671,46 @@ impl Facade {
         }
     }
 
+    /// What "Automatic" means for a provider: the cheapest good-enough model
+    /// (see `crate::live_runtime::cheapest`). When `provider` is omitted, the
+    /// router's active provider is used. Falls back to the active model when
+    /// the provider's model list is not yet known, and reports `null` when no
+    /// usable automatic choice exists (e.g. a model-required provider with no
+    /// model chosen yet).
+    fn get_automatic_model(&self, id: Value, params: &Value) -> Response {
+        let provider = params
+            .get("provider")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let Some(router) = self.llm.as_ref().and_then(|r| r.lock().ok()) else {
+            return Response { id, ok: true, result: None, error: None };
+        };
+        let active_provider = router.active_provider_type().map(|p| p.as_str().to_string());
+        let provider = provider.or(active_provider).unwrap_or_default();
+        let active_model = router.active_model().to_string();
+        let choice = cheapest(&CheapestInput {
+            provider: &provider,
+            active_model: &active_model,
+            available: &[],
+            cli_fast: None,
+            priced: &[],
+        });
+        let result = (!provider.is_empty() && choice.usable()).then(|| {
+            json!({
+                "provider": choice.provider,
+                "model": choice.model,
+                "effort": choice.effort,
+                "label": choice.label,
+            })
+        });
+        Response {
+            id,
+            ok: true,
+            result,
+            error: None,
+        }
+    }
+
     /// The database for workspace verbs; `unavailable` when the Sidecar did
     /// not open one. The guard is held for the whole call so a
     /// read-modify-write stays in one transaction.
@@ -742,6 +787,7 @@ impl Facade {
             "get_providers" => self.get_providers(id),
             "set_provider" => self.set_provider(id, &params),
             "test_connection" => self.test_connection(id, &params),
+            "get_automatic_model" => self.get_automatic_model(id, &params),
             "" => error_response(id, "bad_request", "missing verb"),
             other => error_response(id, "unknown_verb", &format!("unknown verb: {other}")),
         }
@@ -1843,6 +1889,8 @@ pub struct FacadeTcp {
     hub: Option<Arc<ChatHub>>,
     /// Whether a Meeting is active (decides `indexing` vs `paused`).
     meeting_active: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    /// The active LLM router, used to resolve "Automatic" model selection.
+    llm: Option<Arc<Mutex<LLMRouter>>>,
 }
 
 impl FacadeTcp {
@@ -1856,6 +1904,7 @@ impl FacadeTcp {
             context: None,
             hub: None,
             meeting_active: None,
+            llm: None,
         })
     }
 
@@ -1883,6 +1932,11 @@ impl FacadeTcp {
     /// Set the meeting-active predicate served to index status.
     pub fn with_meeting_active(&mut self, f: Option<Arc<dyn Fn() -> bool + Send + Sync>>) {
         self.meeting_active = f;
+    }
+
+    /// Set the LLM router served to `get_automatic_model`.
+    pub fn with_llm(&mut self, llm: Option<Arc<Mutex<LLMRouter>>>) {
+        self.llm = llm;
     }
 
     /// Port the parent process should connect to.
@@ -1925,6 +1979,7 @@ impl FacadeTcp {
             self.context.clone(),
             self.hub.clone(),
             self.meeting_active.clone(),
+            self.llm.clone(),
         )
     }
 
@@ -1962,6 +2017,7 @@ impl FacadeConn {
         context: Option<Arc<Mutex<ContextManager>>>,
         hub: Option<Arc<ChatHub>>,
         meeting_active: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+        llm: Option<Arc<Mutex<LLMRouter>>>,
     ) -> std::io::Result<Self> {
         let _ = stream.set_nodelay(true);
         let reader = std::io::BufReader::new(stream.try_clone()?);
@@ -1974,6 +2030,7 @@ impl FacadeConn {
                 context,
                 hub,
                 meeting_active,
+                llm,
                 ..Facade::new()
             },
         })
@@ -4351,6 +4408,89 @@ mod tests {
         let end = ask_end_sources(&mut facade, &w2, "pricing");
         let sources = end.get("sources").and_then(Value::as_array).expect("sources is an array");
         assert!(sources.is_empty(), "workspace isolation still holds under retrieval");
+    }
+
+    // --- T47: automatic model selection ---
+
+    /// A router auto-detected to a provider with a model chosen.
+    fn router_with(provider_type: &str, model: &str) -> LLMRouter {
+        let mut router = LLMRouter::new();
+        let config = ProviderConfig {
+            provider_type: provider_type.to_string(),
+            api_key: if provider_type == "openai" {
+                Some("sk-test".to_string())
+            } else {
+                None
+            },
+            base_url: None,
+            auth_type: None,
+            auth_value: None,
+            auth_header: None,
+            thinking: Default::default(),
+            extra_request_json: None,
+        };
+        router.set_provider(config).expect("provider builds");
+        router.set_active_model(model.to_string());
+        router
+    }
+
+    #[test]
+    fn get_automatic_model_uses_the_active_provider_when_none_is_named() {
+        let mut facade = Facade::new();
+        facade.llm = Some(Arc::new(Mutex::new(router_with("ollama", "llama3.2"))));
+        let out = facade
+            .handle_line(r#"{"id":"a1","verb":"get_automatic_model","params":{"provider":null}}"#)
+            .unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], true);
+        let result = value["result"].as_object().expect("result is an object");
+        assert_eq!(result.get("provider").and_then(Value::as_str), Some("ollama"));
+        assert_eq!(result.get("model").and_then(Value::as_str), Some("llama3.2"));
+    }
+
+    #[test]
+    fn get_automatic_model_reports_the_named_provider() {
+        let mut facade = Facade::new();
+        facade.llm = Some(Arc::new(Mutex::new(router_with("openai", "gpt-5"))));
+        let out = facade
+            .handle_line(r#"{"id":"a2","verb":"get_automatic_model","params":{"provider":"openai"}}"#)
+            .unwrap();
+        let value = parse(&out);
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["result"]["provider"], "openai");
+        assert_eq!(value["result"]["model"], "gpt-5");
+    }
+
+    #[test]
+    fn get_automatic_model_is_null_without_a_router() {
+        let mut facade = Facade::new();
+        let out = facade.handle_line(r#"{"id":"a3","verb":"get_automatic_model"}"#).unwrap();
+        assert_eq!(parse(&out)["result"], Value::Null);
+    }
+
+    #[test]
+    fn get_automatic_model_is_null_when_the_automatic_pick_is_not_usable() {
+        // Ollama requires a model id but none is chosen: automatic fails, no fallback.
+        let mut facade = Facade::new();
+        let mut router = LLMRouter::new();
+        router
+            .set_provider(ProviderConfig {
+                provider_type: "ollama".to_string(),
+                api_key: None,
+                base_url: None,
+                auth_type: None,
+                auth_value: None,
+                auth_header: None,
+                thinking: Default::default(),
+                extra_request_json: None,
+            })
+            .expect("ollama builds");
+        // active_model stays empty
+        facade.llm = Some(Arc::new(Mutex::new(router)));
+        let out = facade
+            .handle_line(r#"{"id":"a4","verb":"get_automatic_model","params":{"provider":"ollama"}}"#)
+            .unwrap();
+        assert_eq!(parse(&out)["result"], Value::Null);
     }
 
 }

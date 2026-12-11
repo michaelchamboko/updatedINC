@@ -1030,6 +1030,7 @@ pub fn run_headless() {
     let facade_context = app_state.context.clone();
     let facade_hub = app_state.workspace_chat.clone();
     let meeting_active = app_state.meeting_active.clone();
+    let facade_llm = app_state.llm.clone();
     let models_dir = data_dir.join("models");
     app_state.model_manager = Some(std::sync::Arc::new(std::sync::Mutex::new(stt::local_engines::ModelManager::new(models_dir))));
     app_state.credentials = Some(std::sync::Arc::new(std::sync::Mutex::new(credentials::CredentialManager::new())));
@@ -1053,6 +1054,7 @@ pub fn run_headless() {
             server.with_meeting_active(Some(std::sync::Arc::new(move || {
                 meeting_active.load(std::sync::atomic::Ordering::SeqCst)
             })));
+            server.with_llm(facade_llm);
             server.report_port();
             log::info!("Facade listening on 127.0.0.1:{}", server.port());
             server.run();
