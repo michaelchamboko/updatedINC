@@ -1,6 +1,6 @@
 # Third-party notices
 
-NexQ is MIT licensed ([LICENSE](LICENSE)). It includes or links the software below. Each keeps its own license. This list covers the components added in 3.2.0 and 3.3.0, and the Linux build. The full list of Rust dependencies is in `src-tauri/Cargo.lock`, and each crate's license is in its own package.
+NexQ is MIT licensed ([LICENSE](LICENSE)). It includes or links the software below. Each keeps its own license. This list covers the components added in 3.2.0 and 3.3.0, and the Linux build. The full list of Rust dependencies is in `core/Cargo.lock`, and each crate's license is in its own package.
 
 ## Included in the app
 

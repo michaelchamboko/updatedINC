@@ -3,7 +3,7 @@
 NexQ finds questions in a live transcript. A question with a question mark is easy. A question without one ("Warum haben Sie sich beworben", "Cuéntame sobre tu último proyecto") is found by reading the words it starts with and the interview prompts it contains. Those words are different in every language, so each language has a **pack**: two plain text files that you can write without touching any Rust code.
 
 ```
-src-tauri/resources/question-packs/
+core/resources/question-packs/
   de.toml            the word lists of German
   de.cases.tsv       real sentences that say what German must find and must leave alone
   _template.toml     copy this to start a language
@@ -14,7 +14,7 @@ Short version:
 
 1. Copy `_template.toml` to `<code>.toml` and `_template.cases.tsv` to `<code>.cases.tsv`. The code is the transcription language code of the app, such as `it`, `nl` or `pt-BR`. One pack reads all regional variants of its language (`pt-BR` also reads `pt-PT`).
 2. Fill in the lists and write the cases.
-3. Run the tests from the `src-tauri` folder and read the numbers they print:
+3. Run the tests from the `core` folder and read the numbers they print:
 
    ```bash
    cargo test --lib question_packs -- --nocapture

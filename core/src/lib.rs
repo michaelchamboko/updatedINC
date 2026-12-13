@@ -1,0 +1,1047 @@
+pub mod ai_privacy;
+pub mod ai_runs;
+pub mod app_paths;
+#[cfg(target_os = "linux")]
+mod appimage;
+#[cfg(target_os = "linux")]
+mod linux_capture;
+pub mod audio;
+pub mod calendar;
+pub mod store_guard;
+#[cfg(feature = "gui")]
+pub mod commands;
+#[cfg(test)]
+mod contract;
+pub mod context;
+pub mod credentials;
+pub mod db;
+pub mod diarize;
+pub mod import;
+pub mod intelligence;
+pub mod jobs;
+pub mod retranscribe;
+pub mod logging;
+pub mod events;
+pub mod facade;
+pub mod rag;
+pub mod sources;
+pub mod live_brief;
+pub mod live_common;
+pub mod live_eval;
+pub mod live_notes;
+pub mod live_runtime;
+pub mod prompt_data;
+pub mod llm;
+pub mod meeting_detect;
+pub mod meeting_title;
+pub mod retention;
+pub mod export_file;
+pub mod idle_unload;
+pub mod login_item;
+pub mod net;
+pub mod mcp_install;
+pub mod mcp_rpc;
+pub mod meetings_mcp;
+pub mod notes_mcp;
+pub mod ort_runtime;
+pub mod state;
+pub mod stats;
+pub mod text_kit;
+pub mod stt;
+pub mod translation;
+pub mod user_error;
+pub mod vocabulary;
+pub mod locale;
+pub mod workspace;
+pub mod workspace_chat;
+pub mod workspace_search;
+pub mod workspace_memory;
+
+use state::AppState;
+use std::sync::{Arc, Mutex};
+
+
+// == MODULE COMMANDS: audio ==
+#[cfg(feature = "gui")]
+use commands::audio_commands;
+// == MODULE COMMANDS: stt ==
+#[cfg(feature = "gui")]
+use commands::stt_commands;
+#[cfg(feature = "gui")]
+use commands::them_source_commands;
+#[cfg(feature = "gui")]
+use commands::vocabulary_commands;
+#[cfg(feature = "gui")]
+use commands::import_commands;
+#[cfg(feature = "gui")]
+use commands::transcript_commands;
+// == MODULE COMMANDS: llm ==
+#[cfg(feature = "gui")]
+use commands::llm_commands;
+#[cfg(feature = "gui")]
+use commands::log_commands;
+#[cfg(feature = "gui")]
+use commands::mcp_commands;
+// == MODULE COMMANDS: intelligence ==
+#[cfg(feature = "gui")]
+use commands::intelligence_commands;
+// == MODULE COMMANDS: context ==
+#[cfg(feature = "gui")]
+use commands::context_commands;
+// == MODULE COMMANDS: credentials ==
+#[cfg(feature = "gui")]
+use commands::credential_commands;
+// == MODULE COMMANDS: meetings ==
+#[cfg(feature = "gui")]
+use commands::meeting_commands;
+#[cfg(feature = "gui")]
+use commands::meeting_chat_commands;
+// == MODULE COMMANDS: settings ==
+#[cfg(feature = "gui")]
+use commands::settings_commands;
+// == MODULE COMMANDS: network ==
+#[cfg(feature = "gui")]
+use commands::calendar_commands;
+#[cfg(feature = "gui")]
+use commands::network_commands;
+// == MODULE COMMANDS: personal sources ==
+#[cfg(feature = "gui")]
+use commands::sources_commands;
+// == MODULE COMMANDS: models ==
+#[cfg(feature = "gui")]
+use commands::diarization_commands;
+#[cfg(feature = "gui")]
+use commands::speaker_memory_commands;
+#[cfg(feature = "gui")]
+use commands::speakers_job_commands;
+#[cfg(feature = "gui")]
+use commands::model_commands;
+// == MODULE COMMANDS: screen capture ==
+#[cfg(feature = "gui")]
+use commands::screen_capture_commands;
+// == MODULE COMMANDS: gemini cache ==
+#[cfg(feature = "gui")]
+use commands::gemini_cache_commands;
+// == MODULE COMMANDS: rag ==
+#[cfg(feature = "gui")]
+use commands::rag_commands;
+// == MODULE COMMANDS: recording ==
+#[cfg(feature = "gui")]
+use commands::recording_commands;
+// == MODULE COMMANDS: retention ==
+#[cfg(feature = "gui")]
+use commands::retention_commands;
+// == MODULE COMMANDS: stats ==
+#[cfg(feature = "gui")]
+use commands::stats_commands;
+// == MODULE COMMANDS: translation ==
+#[cfg(feature = "gui")]
+use commands::translation_commands;
+// == MODULE COMMANDS: translation models ==
+#[cfg(feature = "gui")]
+use commands::translation_model_commands;
+// == MODULE COMMANDS: updater ==
+#[cfg(feature = "gui")]
+use commands::updater_commands;
+// == MODULE COMMANDS: claude cli ==
+#[cfg(feature = "gui")]
+use commands::claude_cli_commands;
+#[cfg(feature = "gui")]
+use commands::cli_agent_commands;
+// == MODULE COMMANDS: database recovery ==
+#[cfg(feature = "gui")]
+use commands::db_recovery_commands;
+// == MODULE COMMANDS: workspaces ==
+#[cfg(feature = "gui")]
+use commands::workspace_chat_commands;
+#[cfg(feature = "gui")]
+use commands::live_commands;
+#[cfg(feature = "gui")]
+use commands::workspace_commands;
+
+/// Reads the text of documents that were saved before the text was kept, one
+/// by one off the main thread. The text is saved so the next start reads
+/// nothing; a file that can't be read leaves its row, shown as missing.
+fn read_documents_in_background(
+    docs: Vec<context::ContextResource>,
+    db_arc: Arc<Mutex<db::DatabaseManager>>,
+    ctx_arc: Arc<Mutex<context::ContextManager>>,
+) {
+    for doc in docs {
+        let read = context::extract_text(&doc.file_type, &doc.file_path);
+        match read {
+            Ok(text) => {
+                let tokens = context::token_counter::count_tokens(&text) as i64;
+                if let Ok(db) = db_arc.lock() {
+                    let _ = workspace::documents::store_text(db.connection(), &doc.id, &text, tokens);
+                }
+                { let mut ctx = crate::context::lock_library(&ctx_arc);
+                    ctx.finish_extraction(&doc.id, text);
+                }
+            }
+            Err(e) => {
+                log::warn!("Context document {} can't be read, marking it missing: {}", doc.name, e);
+                if let Ok(db) = db_arc.lock() {
+                    let _ = workspace::documents::mark_missing(db.connection(), &doc.id, &e.message);
+                }
+                { let mut ctx = crate::context::lock_library(&ctx_arc);
+                    ctx.mark_missing(&doc.id);
+                }
+            }
+        }
+    }
+}
+
+/// Set once the app state is managed (end of the state's construction in setup).
+#[cfg(feature = "gui")]
+static STATE_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Commands the page sends before the state exists wait for it instead of
+/// failing with "state not managed": the window shows at once, and the call
+/// runs when setup has managed the state (at most a minute; after that it runs
+/// and fails as it always did).
+#[cfg(feature = "gui")]
+fn startup_gate<R: tauri::Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    let handler = std::sync::Arc::new(handler);
+    move |invoke| {
+        if STATE_READY.load(std::sync::atomic::Ordering::SeqCst) {
+            return handler(invoke);
+        }
+        let handler = handler.clone();
+        tokio::spawn(async move {
+            let started = std::time::Instant::now();
+            while !STATE_READY.load(std::sync::atomic::Ordering::SeqCst) && started.elapsed() < std::time::Duration::from_secs(60) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            handler(invoke);
+        });
+        true
+    }
+}
+
+#[cfg(feature = "gui")]
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    // Relaunched by the installer of an update installed on quit: the user
+    // quit NexQ, so exit before anything (single-instance hand-off, windows,
+    // tray) happens.
+    if updater_commands::is_post_update_quit(std::env::args_os()) {
+        return;
+    }
+
+    // Started by the login item (`--autostart`): nothing shows by itself.
+    login_item::note_launch(std::env::args_os());
+
+    // App log: stderr plus a rotating file (opened in setup, once the log
+    // folder is known). Without a logger every log statement is a no-op.
+    logging::init();
+
+    // In an AppImage, nothing NexQ starts (an update's relaunch above all) keeps the image it
+    // runs from alive.
+    #[cfg(target_os = "linux")]
+    appimage::keep_runtime_descriptors_to_self();
+
+    // Where this build keeps its files comes from its own identifier, and the
+    // settings files are checked before the store plugin can load (and replace)
+    // one that can't be read.
+    let context = tauri::generate_context!();
+    let identifier = context.config().identifier.clone();
+    let data_dir = app_paths::data_dir_for(&identifier);
+    app_paths::init(data_dir.clone(), &identifier);
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let store_findings = store_guard::guard(&data_dir, now_ms);
+    store_guard::refresh_backups(&data_dir, std::time::SystemTime::now());
+
+    tauri::Builder::default()
+        .manage(stt::azure_mai_streaming::MaiBridge::default())
+        // Must be first: a second launch forwards to this process and exits,
+        // preventing duplicate tray icons.
+        .plugin(tauri_plugin_single_instance::init(|_app, argv, _cwd| {
+            // The login item starting a second copy shows nothing.
+            if login_item::is_autostart_launch(&argv) {
+                return;
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_os::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_store::Builder::default().build())
+        .plugin(tauri_plugin_updater::Builder::default().build())
+        .setup(move |app| {
+            log_commands::start(app.handle());
+            // The proxy setting, before any connection is made.
+            network_commands::init(app.handle());
+            // The saved UI language, so the tray and Rust-made window titles and dialogs start in it.
+            {
+                use tauri_plugin_store::StoreExt;
+                let saved = app.handle().store("config.json").ok().and_then(|store| store.get("uiLanguage"));
+                locale::seed_language(saved.as_ref());
+            }
+            // Private mcp-config files a crashed run left behind hold secrets.
+            let stale = sources::private_files::cleanup_leftovers(&sources::private_files::private_dir());
+            if stale > 0 {
+                log::info!("Removed {stale} leftover private session file(s)");
+            }
+            // Chat transcript folders of a run that did not close cleanly.
+            let stale = llm::cli_agent::transcripts::TranscriptRoot::cleanup_leftovers(
+                llm::cli_agent::transcripts::global().root(),
+            );
+            if stale > 0 {
+                log::info!("Removed {stale} leftover chat transcript folder(s)");
+            }
+            let mut app_state = AppState::new();
+            app_state.store_findings = std::sync::Mutex::new(store_findings.clone());
+
+            // -- Initialize DatabaseManager --
+            let app_data_dir = app
+                .path()
+                .app_data_dir()
+                .expect("Failed to resolve app data directory");
+            match db::open_or_problem(app_data_dir.clone()) {
+                Ok(db_mgr) => {
+                    app_state.readers = Some(Arc::new(db::readers::ReaderPool::new(db_mgr.path().to_path_buf())));
+                    app_state.database = Some(Arc::new(Mutex::new(db_mgr)));
+                    log::info!("Database initialized successfully");
+                }
+                Err(problem) => {
+                    // Nothing was created or changed: the UI shows why and the copies to restore.
+                    log::error!("The database did not open ({:?}): {}", problem.kind, problem.message);
+                    app_state.db_problem = Some(problem);
+                }
+            }
+
+            // -- Initialize ModelManager --
+            let models_dir = app_data_dir.join("models");
+            let model_mgr = stt::local_engines::ModelManager::new(models_dir);
+            app_state.model_manager = Some(Arc::new(Mutex::new(model_mgr)));
+            log::info!("Model manager initialized");
+
+            // -- Initialize CredentialManager --
+            let cred_mgr = credentials::CredentialManager::new();
+            app_state.credentials = Some(Arc::new(Mutex::new(cred_mgr)));
+            log::info!("Credential manager initialized");
+
+            // -- Initialize ContextManager --
+            let ctx_mgr = context::ContextManager::new();
+            app_state.context = Some(Arc::new(Mutex::new(ctx_mgr)));
+            log::info!("Context manager initialized");
+
+            // -- Initialize RagManager --
+            let rag_config = rag::config::RagConfig::default();
+            let rag_mgr = rag::RagManager::new(rag_config);
+            app_state.rag = Some(Arc::new(Mutex::new(rag_mgr)));
+            log::info!("RAG manager initialized");
+
+            // -- Restore persisted context resources from DB --
+            // Load stored metadata first (while holding DB lock), then restore into
+            // ContextManager (different lock), then clean up any stale DB entries.
+            // Documents come back from the text saved in the database, so startup
+            // reads no file. A document with no saved text (from before this) is
+            // read once in the background; one that can't be read stays, as
+            // "missing".
+            if let (Some(db_arc), Some(ctx_arc)) = (&app_state.database, &app_state.context) {
+                let (stored, saved) = match db_arc.lock() {
+                    Ok(db_guard) => (
+                        db::context::list_context_resources(db_guard.connection()).unwrap_or_default(),
+                        workspace::documents::saved_texts(db_guard.connection()).unwrap_or_default(),
+                    ),
+                    Err(_) => (Vec::new(), Default::default()),
+                };
+                let mut to_read: Vec<context::ContextResource> = Vec::new();
+                { let mut ctx = crate::context::lock_library(ctx_arc);
+                    for db_res in stored {
+                        let res = context::ContextResource {
+                            id: db_res.id,
+                            name: db_res.name,
+                            file_type: db_res.file_type,
+                            file_path: db_res.file_path,
+                            size_bytes: db_res.size_bytes as u64,
+                            token_count: db_res.token_count as usize,
+                            preview: db_res.preview,
+                            loaded_at: db_res.loaded_at,
+                            status: context::STATUS_READY.to_string(),
+                        };
+                        match saved.get(&res.id) {
+                            Some(t) if t.status == "ready" => ctx.restore_resource(res, Some(t.text.clone())),
+                            Some(_) => {
+                                let id = res.id.clone();
+                                ctx.restore_resource(res, None);
+                                ctx.mark_missing(&id);
+                            }
+                            None => {
+                                to_read.push(res.clone());
+                                ctx.restore_resource(res, None);
+                            }
+                        }
+                    }
+                    log::info!("Restored {} context resource(s) from DB", ctx.list_resources().len());
+                }
+                if !to_read.is_empty() {
+                    let (db_arc, ctx_arc) = (db_arc.clone(), ctx_arc.clone());
+                    std::thread::spawn(move || read_documents_in_background(to_read, db_arc, ctx_arc));
+                }
+            }
+
+            // -- Initialize STTRouter --
+            let mut stt_router = stt::STTRouter::new();
+            stt_router.set_app_handle(app.handle().clone());
+            app_state.stt = Some(Arc::new(Mutex::new(stt_router)));
+            log::info!("STT router initialized");
+
+            // -- Initialize LLMRouter with auto-detected provider --
+            let mut llm_router = llm::LLMRouter::new();
+
+            // Try to auto-detect Ollama as default provider (no API key needed)
+            let ollama_config = llm::ProviderConfig {
+                provider_type: "ollama".to_string(),
+                api_key: None,
+                base_url: None,
+                auth_type: None,
+                auth_value: None,
+                auth_header: None,
+                thinking: Default::default(),
+                extra_request_json: None,
+            };
+            match llm_router.set_provider(ollama_config) {
+                Ok(()) => {
+                    log::info!("LLM router: Ollama set as default provider");
+                }
+                Err(e) => {
+                    log::warn!("LLM router: Failed to set Ollama as default: {}", e);
+                }
+            }
+
+            app_state.llm = Some(Arc::new(Mutex::new(llm_router)));
+            log::info!("LLM router initialized");
+
+            // -- Initialize IntelligenceEngine --
+            let intel_engine = intelligence::IntelligenceEngine::new();
+            app_state.intelligence = Some(Arc::new(Mutex::new(intel_engine)));
+            log::info!("Intelligence engine initialized");
+
+            // -- Initialize TranslationRouter --
+            let opus_mt_dir = app_data_dir.join("models").join("opus_mt");
+            let mut translation_router = translation::TranslationRouter::new();
+            translation_router.set_opus_mt_models_dir(opus_mt_dir.clone());
+            app_state.translation = Some(Arc::new(Mutex::new(translation_router)));
+            log::info!("Translation router initialized");
+
+            // -- Initialize OPUS-MT ModelManager --
+            let opus_mt_mgr = translation::opus_mt_manager::OpusMtManager::new(opus_mt_dir);
+            // Sync the active model ID to the translation router
+            if let Some(active_id) = opus_mt_mgr.active_model_id() {
+                if let Some(tr) = &app_state.translation {
+                    if let Ok(mut router) = tr.lock() {
+                        router.set_opus_mt_active_model(Some(active_id.to_string()));
+                    }
+                }
+            }
+            app_state.opus_mt_manager = Some(Arc::new(Mutex::new(opus_mt_mgr)));
+            log::info!("OPUS-MT model manager initialized");
+
+            // -- CLI agent session manager (Claude / Antigravity / Codex; sessions start lazily) --
+            app_state.agent_sessions = Arc::new(llm::cli_agent::manager::AgentSessionManager::new(
+                Arc::new(llm::cli_agent::spawner::CliSpawner),
+                Arc::new(llm::cli_agent::manager::TauriStatusSink(app.handle().clone())),
+                app_state.cli_settings.clone(),
+            ));
+            // Workspace chats ask the user before a tool runs (events + command).
+            llm::cli_agent::approval::WorkspaceApprovals::global().install_app(app.handle().clone());
+            tokio::spawn(llm::cli_agent::manager::run_idle_reaper(
+                app_state.agent_sessions.clone(),
+            ));
+            // The AI run service shares that manager (and closes a chat's transcript folder with its session).
+            app_state.ai_runs = Some(Arc::new(ai_runs::AiRuns::new(
+                app.handle().clone(),
+                app_state.agent_sessions.clone(),
+                app_state.credentials.clone(),
+            )));
+            // A chat's tool questions and activity lines carry the id of the answer being written.
+            if let Some(runs) = &app_state.ai_runs {
+                use crate::events::{EventSink, emit_payload, Emit};
+                let hub = app_state.workspace_chat.clone();
+                let steps_hub = app_state.workspace_chat.clone();
+                let handle = app.handle().clone();
+                ai_runs::chat_events::wire(
+                    runs,
+                    &llm::cli_agent::approval::WorkspaceApprovals::global(),
+                    Arc::new(move |chat| hub.request_of(chat)),
+                    Arc::new(move |event, payload| {
+                        let _ = handle.emit(event, payload);
+                    }),
+                    Arc::new(move |chat, step| steps_hub.record_step(chat, step)),
+                );
+            }
+            // Re-probe an unavailable CLI agent every 60 s (no model call).
+            tokio::spawn(llm::cli_agent::routing::run_health_probe(
+                app.handle().clone(),
+            ));
+
+            let _ = app_state.app_handle.set(app.handle().clone());
+            if let Some(rt) = live_runtime::app::build(app.handle(), &app_state) {
+                live_runtime::init(rt.clone());
+                // Automatic memory suggestions that were waiting out their 30 s when NexQ last closed carry on.
+                tokio::spawn(async move { rt.resume_memory_runs() });
+            }
+            // Models that stay loaded between meetings are freed when idle.
+            commands::model_commands::init_idle_unload(app.handle(), &app_state);
+            app.manage(app_state);
+            // Commands that arrived while the state was being built run now.
+            STATE_READY.store(true, std::sync::atomic::Ordering::SeqCst);
+            if !store_findings.is_empty() {
+                use crate::events::{EventSink, emit_payload, Emit};
+                let _ = app.emit("store_recovered", &store_findings);
+            }
+            // A good copy of the settings files, at most every ten minutes.
+            let backup_dir = data_dir.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(store_guard::BACKUP_EVERY).await;
+                    let dir = backup_dir.clone();
+                    let _ = tokio::task::spawn_blocking(move || store_guard::refresh_backups(&dir, std::time::SystemTime::now())).await;
+                }
+            });
+            workspace_chat::runtime::attach(app.handle());
+            // Recordings added as meetings, and other work on saved audio, run one at a time in the background.
+            jobs::runner::attach(app.handle());
+            // A quiet read-only check of the meetings file, once a day, never during a meeting.
+            if crate::state::shared_or_die().database.is_some() {
+                let busy_app = app.handle().clone();
+                let announce = app.handle().clone();
+                db::integrity::spawn(
+                    data_dir.clone(),
+                    move || {
+                        let state = crate::state::shared_or_die();
+                        state.meeting_active.load(std::sync::atomic::Ordering::SeqCst)
+                            || state.recording_jobs.load(std::sync::atomic::Ordering::SeqCst) > 0
+                    },
+                    move |finding| {
+                        use crate::events::{EventSink, emit_payload, Emit};
+                        let _ = announce.emit("db_integrity_problem", finding);
+                    },
+                );
+            }
+
+            // Recordings and transcripts kept as long as the user chose (nothing is removed by default).
+            if crate::state::shared_or_die().database.is_some() {
+                retention::scheduler::spawn(app.handle().clone());
+            }
+
+            // -- Auto-detect first Ollama model in background --
+            let auto_detect_app = app.handle().clone();
+            tokio::spawn(async move {
+                // Give Ollama a moment to be ready
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+
+                let state = crate::state::shared_or_die();
+                if let Some(ref llm_arc) = state.llm {
+                    // Get the provider arc while holding the std lock briefly
+                    let (provider_arc, needs_model) = {
+                        match llm_arc.lock() {
+                            Ok(router) => {
+                                let needs = router.active_model().is_empty();
+                                let provider = router.get_provider().ok();
+                                (provider, needs)
+                            }
+                            Err(_) => return,
+                        }
+                    };
+
+                    if needs_model {
+                        if let Some(provider_arc) = provider_arc {
+                            let provider = provider_arc.lock().await;
+                            match provider.list_models().await {
+                                Ok(models) if !models.is_empty() => {
+                                    let first_model = models[0].id.clone();
+                                    let model_count = models.len();
+                                    drop(provider); // release tokio lock before std lock
+
+                                    if let Ok(mut router) = llm_arc.lock() {
+                                        router.set_active_model(first_model.clone());
+                                        log::info!(
+                                            "Auto-detected Ollama model: {} (from {} available)",
+                                            first_model,
+                                            model_count
+                                        );
+                                    }
+                                }
+                                Ok(_) => {
+                                    log::warn!("Ollama running but no models found");
+                                }
+                                Err(e) => {
+                                    log::warn!("Ollama not reachable for auto-detect: {}", e);
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+
+            // Chrome (tray, windows) lives in the Python UI.
+            Ok(())
+        })
+        .invoke_handler(startup_gate(tauri::generate_handler![
+            // == COMMANDS: audio ==
+            audio_commands::list_audio_devices,
+            audio_commands::start_capture,
+            audio_commands::stop_capture,
+            audio_commands::get_audio_level,
+            audio_commands::test_audio_device,
+            audio_commands::start_audio_test,
+            audio_commands::stop_audio_test,
+            audio_commands::set_recording_enabled,
+            audio_commands::get_audio_sessions,
+            audio_commands::get_audio_peak_levels,
+            audio_commands::start_capture_per_party,
+            audio_commands::set_party_language,
+            audio_commands::start_device_monitor,
+            audio_commands::stop_device_monitor,
+            audio_commands::set_source_muted,
+            audio_commands::get_mute_status,
+            audio_commands::set_echo_cancellation,
+            them_source_commands::get_per_app_support,
+            them_source_commands::list_audio_apps,
+            them_source_commands::set_them_audio_source,
+            them_source_commands::sync_them_audio_source,
+            them_source_commands::get_them_source_status,
+            diarization_commands::set_local_diarization,
+            diarization_commands::get_speaker_model_status,
+            speaker_memory_commands::set_speaker_memory,
+            speaker_memory_commands::live_speaker_named,
+            speaker_memory_commands::live_speaker_confirm,
+            speaker_memory_commands::live_speaker_reject,
+            speakers_job_commands::get_speakers_info,
+            speakers_job_commands::start_find_speakers,
+            speakers_job_commands::get_recognize_info,
+            speakers_job_commands::start_recognize_people,
+            speaker_memory_commands::list_people,
+            speaker_memory_commands::list_person_meetings,
+            speaker_memory_commands::rename_person,
+            speaker_memory_commands::merge_people,
+            speaker_memory_commands::forget_person,
+            speaker_memory_commands::get_recognize_review,
+            speaker_memory_commands::apply_recognize_review,
+            speaker_memory_commands::undo_recognize_people,
+            speaker_memory_commands::forget_everyone,
+            speaker_memory_commands::get_meeting_people,
+            speaker_memory_commands::resolve_person_for_name,
+            speaker_memory_commands::rename_speaker_as,
+            speaker_memory_commands::confirm_speaker_suggestion,
+            speaker_memory_commands::reject_speaker_suggestion,
+            audio_commands::ensure_ipolicy_override,
+            // == COMMANDS: stt ==
+            stt_commands::set_stt_provider,
+            stt::azure_mai_streaming::azure_mai_register,
+            stt::azure_mai_streaming::azure_mai_read,
+            stt::azure_mai_streaming::azure_mai_event,
+            stt::azure_mai_streaming::azure_mai_token,
+            stt::azure_mai_streaming::test_azure_mai_connection,
+            stt_commands::set_stt_language,
+            stt_commands::test_stt_connection,
+            stt_commands::get_available_stt_providers,
+            stt_commands::update_whisper_dual_pass_config,
+            stt_commands::estimate_deepgram_cost,
+            stt_commands::update_deepgram_config,
+            stt_commands::update_groq_config,
+            vocabulary_commands::get_vocabulary,
+            vocabulary_commands::set_vocabulary,
+            vocabulary_commands::move_keyterms_to_vocabulary,
+            vocabulary_commands::get_vocabulary_usage,
+            import_commands::pick_media_file,
+            import_commands::probe_media_file,
+            import_commands::list_import_providers,
+            import_commands::start_import,
+            import_commands::list_jobs,
+            import_commands::take_finished_jobs,
+            import_commands::cancel_job,
+            import_commands::retry_job,
+            import_commands::dismiss_job,
+            transcript_commands::list_transcript_versions,
+            transcript_commands::get_transcript_version_lines,
+            transcript_commands::set_active_transcript_version,
+            transcript_commands::delete_transcript_version,
+            transcript_commands::get_transcript_edit_status,
+            transcript_commands::set_transcript_line_edit,
+            transcript_commands::set_transcript_line_edits,
+            transcript_commands::restore_transcript_edits,
+            transcript_commands::reindex_meeting_transcript,
+            transcript_commands::get_retranscribe_info,
+            transcript_commands::start_retranscribe,
+            stt_commands::set_pause_threshold,
+            stt_commands::get_pause_threshold,
+            // == COMMANDS: llm ==
+            llm_commands::set_llm_provider,
+            llm_commands::list_models,
+            llm_commands::set_active_model,
+            llm_commands::test_llm_connection,
+            llm_commands::get_llm_providers,
+            llm_commands::list_openrouter_models,
+            // == COMMANDS: intelligence ==
+            intelligence_commands::generate_assist,
+            intelligence_commands::cancel_generation,
+            intelligence_commands::set_auto_trigger,
+            intelligence_commands::set_context_window_seconds,
+            intelligence_commands::push_transcript,
+            intelligence_commands::update_action_configs,
+            intelligence_commands::get_action_configs,
+            intelligence_commands::set_active_scenario,
+            intelligence_commands::update_speaker_context,
+            // == COMMANDS: context ==
+            context_commands::load_context_file,
+            context_commands::remove_context_file,
+            context_commands::list_context_resources,
+            context_commands::set_custom_instructions,
+            context_commands::get_token_budget,
+            // == COMMANDS: credentials ==
+            credential_commands::store_api_key,
+            credential_commands::get_api_key,
+            credential_commands::delete_api_key,
+            credential_commands::has_api_key,
+            // == COMMANDS: meetings ==
+            meeting_commands::start_meeting,
+            meeting_commands::end_meeting,
+            meeting_commands::retry_sources_session,
+            meeting_commands::list_meetings,
+            meeting_commands::get_meeting,
+            meeting_commands::delete_meeting,
+            retention_commands::preview_retention,
+            retention_commands::set_meeting_keep,
+            stats_commands::get_meeting_stats,
+            stats_commands::get_stats_line,
+            meeting_commands::search_meetings,
+            meeting_commands::append_transcript_segment,
+            meeting_commands::save_meeting_ai_interactions,
+            meeting_commands::rename_meeting,
+            meeting_commands::suggest_meeting_title,
+            meeting_commands::write_export_file,
+            meeting_commands::get_export_folder,
+            meeting_commands::pick_export_folder,
+            meeting_commands::clear_export_folder,
+            meeting_commands::update_meeting_summary,
+            meeting_commands::save_meeting_speakers,
+            meeting_commands::save_meeting_bookmarks,
+            meeting_commands::add_meeting_bookmark,
+            meeting_commands::update_meeting_bookmark,
+            meeting_commands::delete_meeting_bookmark,
+            meeting_commands::save_meeting_action_items,
+            meeting_commands::update_action_item,
+            meeting_commands::delete_action_item,
+            meeting_commands::save_meeting_topic_sections,
+            meeting_commands::rename_speaker,
+            meeting_commands::update_meeting_mode,
+            meeting_commands::start_past_meeting_session,
+            meeting_commands::close_past_meeting_session,
+            meeting_chat_commands::ask_meeting,
+            meeting_chat_commands::list_meeting_chat,
+            // == COMMANDS: settings ==
+            settings_commands::get_config,
+            settings_commands::set_config,
+            // == COMMANDS: network ==
+            calendar_commands::get_calendar_status,
+            calendar_commands::add_calendar_feed,
+            calendar_commands::remove_calendar_feed,
+            calendar_commands::refresh_calendar,
+            calendar_commands::get_next_calendar_event,
+            calendar_commands::open_calendar_join,
+            network_commands::set_proxy_config,
+            network_commands::set_proxy_password,
+            network_commands::has_proxy_password,
+            network_commands::test_proxy_connection,
+            // == COMMANDS: models ==
+            model_commands::list_local_stt_engines,
+            model_commands::download_local_stt_model,
+            model_commands::cancel_model_download,
+            model_commands::delete_local_stt_model,
+            model_commands::import_custom_stt_model,
+            model_commands::check_local_model_speed,
+            model_commands::set_model_idle_minutes,
+            // == COMMANDS: start on login ==
+            login_item::set_login_item,
+            login_item::launched_hidden,
+            // == COMMANDS: screen capture ==
+            screen_capture_commands::capture_screen_under_cursor,
+            log_commands::get_log_info,
+            log_commands::set_verbose_logging,
+            log_commands::open_log_folder,
+            log_commands::get_recent_logs,
+            log_commands::write_frontend_log,
+            // == COMMANDS: meeting detection ==
+            meeting_detect::set_meeting_detection_config,
+            meeting_detect::get_detected_meeting,
+            meeting_detect::dismiss_meeting_prompt,
+            meeting_detect::get_meeting_island,
+            meeting_detect::meeting_prompt_accepted,
+            meeting_detect::detected_meeting_started,
+            meeting_detect::keep_meeting_going,
+            meeting_detect::end_detected_meeting_now,
+            // == COMMANDS: gemini cache ==
+            gemini_cache_commands::create_gemini_context_cache,
+            gemini_cache_commands::delete_gemini_context_cache,
+            gemini_cache_commands::get_gemini_cache_status,
+            // == COMMANDS: rag ==
+            rag_commands::rebuild_rag_index,
+            rag_commands::rebuild_file_index,
+            rag_commands::clear_rag_index,
+            rag_commands::get_rag_status,
+            rag_commands::test_rag_search,
+            rag_commands::get_rag_config,
+            rag_commands::update_rag_config,
+            rag_commands::test_ollama_embedding_connection,
+            rag_commands::pull_embedding_model,
+            rag_commands::test_rag_answer,
+            rag_commands::remove_file_rag_index,
+            // == COMMANDS: recording ==
+            recording_commands::get_recording_info,
+            recording_commands::get_recording_file_url,
+            recording_commands::delete_recording,
+            // == COMMANDS: translation ==
+            translation_commands::set_translation_provider,
+            translation_commands::translate_text,
+            translation_commands::translate_segments,
+            translation_commands::translate_batch,
+            translation_commands::detect_language,
+            translation_commands::test_translation_connection,
+            translation_commands::get_translation_languages,
+            translation_commands::get_meeting_translations,
+            translation_commands::get_all_meeting_translations,
+            translation_commands::export_translated_transcript,
+            translation_commands::set_translation_languages,
+            // == COMMANDS: translation models ==
+            translation_model_commands::list_opus_mt_models,
+            translation_model_commands::download_opus_mt_model,
+            translation_model_commands::cancel_opus_mt_download,
+            translation_model_commands::delete_opus_mt_model,
+            translation_model_commands::activate_opus_mt_model,
+            // == COMMANDS: updater ==
+            updater_commands::check_for_update,
+            updater_commands::is_package_install,
+            updater_commands::download_update,
+            updater_commands::install_update_now,
+            updater_commands::get_pending_update,
+            updater_commands::is_quit_pending,
+            // == COMMANDS: claude cli ==
+            claude_cli_commands::claude_cli_status,
+            claude_cli_commands::set_claude_cli_config,
+            claude_cli_commands::claude_cli_models,
+            claude_cli_commands::seed_claude_cli_models,
+            claude_cli_commands::get_agent_sessions,
+            claude_cli_commands::answer_workspace_approval,
+            // == COMMANDS: cli agents (Claude / Antigravity / Codex) ==
+            cli_agent_commands::cli_agent_status,
+            cli_agent_commands::cli_agent_models,
+            cli_agent_commands::seed_cli_agent_models,
+            cli_agent_commands::set_cli_agent_config,
+            cli_agent_commands::open_cli_login_terminal,
+            sources_commands::inspect_notes_folder,
+            sources_commands::import_mcp_servers_json,
+            sources_commands::save_mcp_server_form,
+            sources_commands::list_claude_code_mcp_servers,
+            sources_commands::import_claude_code_mcp_servers,
+            sources_commands::check_mcp_server,
+            sources_commands::classify_secret_names,
+            sources_commands::discard_pending_mcp_servers,
+            sources_commands::delete_mcp_secrets,
+            sources_commands::open_source_file,
+            workspace_commands::get_workspaces_status,
+            db_recovery_commands::restore_database_copy,
+            db_recovery_commands::start_with_new_database,
+            db_recovery_commands::open_data_folder,
+            db_recovery_commands::restart_app,
+            db_recovery_commands::retry_open_database,
+            db_recovery_commands::get_db_integrity,
+            live_commands::notetaker_start,
+            live_commands::notetaker_stop,
+            live_commands::notetaker_update_now,
+            live_commands::notetaker_continue,
+            live_commands::get_notetaker_settings,
+            live_commands::set_notetaker_settings,
+            live_commands::get_meeting_notes,
+            live_commands::save_meeting_notes_edit,
+            live_commands::get_meeting_brief,
+            live_commands::brief_start,
+            live_commands::brief_stop,
+            live_commands::brief_refresh,
+            live_commands::brief_continue,
+            live_commands::get_brief_settings,
+            live_commands::set_brief_settings,
+            live_commands::get_memory_settings,
+            live_commands::notetaker_pause,
+            live_commands::notetaker_resume,
+            live_commands::get_notetaker_state,
+            live_commands::get_brief_state,
+            live_commands::get_automatic_model,
+            live_commands::brief_pause,
+            live_commands::notetaker_dismiss_moved,
+            live_commands::brief_dismiss_moved,
+            live_commands::brief_resume,
+            live_commands::set_memory_settings,
+            live_commands::suggest_memory,
+            live_commands::get_memory_auto_run,
+            live_commands::dismiss_memory_auto_run,
+            workspace_commands::list_workspaces,
+            workspace_commands::get_workspace,
+            workspace_commands::create_workspace,
+            workspace_commands::update_workspace,
+            workspace_commands::clone_workspace,
+            workspace_commands::archive_workspace,
+            workspace_commands::delete_workspace,
+            workspace_commands::delete_workspace_meetings,
+            workspace_commands::set_default_workspace,
+            workspace_commands::reorder_workspaces,
+            workspace_commands::add_workspace_item,
+            workspace_commands::update_workspace_item,
+            workspace_commands::remove_workspace_item,
+            workspace_commands::list_library,
+            workspace_commands::get_assist_sources,
+            workspace_commands::get_library_file_path,
+            workspace_commands::reveal_library_file,
+            workspace_commands::remove_library_item,
+            workspace_commands::add_workspace_text,
+            workspace_commands::get_workspace_note,
+            workspace_commands::update_workspace_note,
+            workspace_commands::move_meeting,
+            workspace_commands::list_workspace_meetings,
+            workspace_commands::count_unfiled_meetings,
+            workspace_commands::get_meeting_scope,
+            workspace_commands::set_meeting_scope,
+            workspace_commands::list_talking_points,
+            workspace_commands::create_talking_point,
+            workspace_commands::patch_talking_point,
+            workspace_commands::delete_talking_point,
+            workspace_commands::copy_talking_point,
+            workspace_commands::reorder_talking_points,
+            workspace_commands::get_point_progress,
+            workspace_commands::save_point_progress,
+            workspace_commands::get_meeting_point_edit,
+            workspace_commands::save_meeting_point_edit,
+            workspace_commands::list_memory,
+            workspace_commands::create_memory,
+            workspace_commands::update_memory,
+            workspace_commands::set_meeting_ai_private,
+            workspace_chat_commands::get_index_status,
+            workspace_chat_commands::rescan_workspace,
+            workspace_chat_commands::list_workspace_chats,
+            workspace_chat_commands::create_workspace_chat,
+            workspace_chat_commands::update_workspace_chat,
+            workspace_chat_commands::delete_workspace_chat,
+            workspace_chat_commands::list_workspace_messages,
+            workspace_chat_commands::set_chat_meeting_included,
+            workspace_chat_commands::list_chat_meeting_prefs,
+            workspace_chat_commands::set_chat_item_pref,
+            workspace_chat_commands::list_chat_item_prefs,
+            workspace_chat_commands::preview_chat_context,
+            workspace_chat_commands::get_context_budget,
+            workspace_chat_commands::preview_workspace_context,
+            workspace_chat_commands::get_chat_capabilities,
+            workspace_chat_commands::ask_workspace,
+            workspace_chat_commands::cancel_workspace_request,
+            workspace_chat_commands::save_answer_to_library,
+            workspace_chat_commands::add_answer_to_instructions,
+            workspace_commands::delete_memory,
+            workspace_commands::resolve_memory,
+            sources_commands::set_personal_sources,
+            sources_commands::repair_personal_sources,
+            claude_cli_commands::open_claude_login_terminal,
+            settings_commands::take_store_recovery,
+            mcp_commands::get_mcp_status,
+            mcp_commands::set_mcp_access,
+            mcp_commands::install_mcp_app,
+            mcp_commands::remove_mcp_app,
+        ]))
+        .build(context)
+        .expect("error while building NexQ")
+        .run(|app, event| {
+            // How NexQ ends up quitting, for bug reports (a window closing,
+            // an exit request, or the OS terminating the app).
+            if let tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } = &event {
+                log::info!("Window '{label}' closed");
+            }
+            // Tray Quit (`app.exit(0)`) and any other exit request: install a
+            // downloaded update first (exits inside the call on success), or
+            // defer the quit while the last recording is still saving.
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
+                let meeting_active = crate::state::shared_or_die().meeting_active.load(std::sync::atomic::Ordering::SeqCst);
+                log::info!("Exit requested (code {code:?}, meeting active: {meeting_active})");
+                if *code != Some(tauri::RESTART_EXIT_CODE) {
+                    updater_commands::on_exit_requested(app, api);
+                }
+            }
+            // Close Claude CLI sessions (each gets 2 s, in parallel). If the
+            // process exits elsewhere (e.g. inside an update install), the
+            // children still see stdin EOF and exit on their own.
+            if let tauri::RunEvent::Exit = &event {
+                let meeting_active = crate::state::shared_or_die().meeting_active.load(std::sync::atomic::Ordering::SeqCst);
+                log::info!("NexQ is exiting (meeting active: {meeting_active})");
+                // Running notes and briefs are saved as interrupted (resumable).
+                if let Some(rt) = live_runtime::global() {
+                    tauri::async_runtime::block_on(rt.shutdown(std::time::Duration::from_secs(2)));
+                }
+                let sessions = crate::state::shared_or_die().agent_sessions.clone();
+                llm::cli_agent::approval::WorkspaceApprovals::global().shut_down();
+                tauri::async_runtime::block_on(sessions.close_all());
+                logging::flush(std::time::Duration::from_millis(500));
+            }
+        });
+}
+
+/// Starts the Sidecar just enough to run the meeting pipeline, then returns.
+/// No Tauri, no window, no tray. The Python overlay is the UI.
+pub fn run_headless() {
+    logging::init();
+    let identifier = "com.nexq.native".to_string();
+    let data_dir = app_paths::data_dir_for(&identifier);
+    app_paths::init(data_dir.clone(), &identifier);
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let store_findings = store_guard::guard(&data_dir, now_ms);
+    store_guard::refresh_backups(&data_dir, std::time::SystemTime::now());
+
+    let mut app_state = AppState::new();
+    app_state.store_findings = std::sync::Mutex::new(store_findings.clone());
+    match db::open_or_problem(data_dir.clone()) {
+        Ok(db_mgr) => {
+            app_state.readers = Some(std::sync::Arc::new(db::readers::ReaderPool::new(db_mgr.path().to_path_buf())));
+            app_state.database = Some(std::sync::Arc::new(std::sync::Mutex::new(db_mgr)));
+            log::info!("Database initialized successfully");
+        }
+        Err(problem) => {
+            log::error!("The database did not open ({:?}): {}", problem.kind, problem.message);
+            app_state.db_problem = Some(problem);
+        }
+    }
+    let models_dir = data_dir.join("models");
+    app_state.model_manager = Some(std::sync::Arc::new(std::sync::Mutex::new(stt::local_engines::ModelManager::new(models_dir))));
+    app_state.credentials = Some(std::sync::Arc::new(std::sync::Mutex::new(credentials::CredentialManager::new())));
+    app_state.context = Some(std::sync::Arc::new(std::sync::Mutex::new(context::ContextManager::new())));
+    app_state.rag = Some(std::sync::Arc::new(std::sync::Mutex::new(rag::RagManager::new(rag::config::RagConfig::default()))));
+
+    let events: crate::events::EventSink = std::sync::Arc::new(crate::events::NullEvents);
+    let _ = app_state.app_handle.set(events);
+    state::install_shared(std::sync::Arc::new(app_state));
+    log::info!("NexQ Native headless Sidecar ready");
+
+    // T11: serve the Facade on localhost so the PySide6 UI is a pure client.
+    // One connection at a time (the UI is the single client). Port goes to the
+    // parent on stdout as one JSON line before we block on accept.
+    match facade::FacadeTcp::bind_localhost() {
+        Ok(server) => {
+            server.report_port();
+            log::info!("Facade listening on 127.0.0.1:{}", server.port());
+            server.run();
+        }
+        Err(err) => {
+            log::error!("Facade TCP bind failed: {err}");
+        }
+    }
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Source before building NexQ on Linux:  source scripts/linux-env.sh
 #
-# src-tauri/.cargo/config.toml carries Windows defaults for LIBCLANG_PATH and
+# core/.cargo/config.toml carries Windows defaults for LIBCLANG_PATH and
 # CMAKE_GENERATOR. Cargo's [env] never overrides variables that are already
 # set, so exporting Linux values here wins.
 

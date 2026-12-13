@@ -1,0 +1,27 @@
+{
+  "auto": "auto",
+  "languages": [
+    "auto",
+    "en-US",
+    "en-GB",
+    "es-ES",
+    "fr-FR",
+    "de-DE",
+    "it-IT",
+    "pt-BR",
+    "ja-JP",
+    "zh-CN",
+    "ko-KR",
+    "nl-NL",
+    "hi-IN",
+    "ru-RU",
+    "uk-UA",
+    "ar-SA",
+    "tr-TR",
+    "pl-PL",
+    "cs-CZ",
+    "sv-SE",
+    "vi-VN"
+  ],
+  "auto_ai_grace_ms": 30000
+}

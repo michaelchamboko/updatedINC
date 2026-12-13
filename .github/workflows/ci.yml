@@ -3,21 +3,19 @@ name: CI
 on:
   pull_request:
     branches: [main]
-    # Docs and the website don't touch the app. The site is built by deploy-website.yml.
+    # Docs do not touch the app.
     paths-ignore:
       - 'README.md'
       - '**/*.md'
       - 'docs/**'
-      - 'website/**'
   # Also run on main so the README CI badge reflects the default branch.
   push:
     branches: [main]
-    # Docs and the website don't touch the app. The site is built by deploy-website.yml.
+    # Docs do not touch the app.
     paths-ignore:
       - 'README.md'
       - '**/*.md'
       - 'docs/**'
-      - 'website/**'
   workflow_dispatch:
 
 permissions:
@@ -32,12 +30,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
@@ -64,27 +56,16 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
-          # Bump when ggml/whisper build flags in src-tauri/.cargo/config.toml change —
+          workspaces: .
+          # Bump when ggml/whisper build flags in core/.cargo/config.toml change —
           # whisper-rs-sys won't rebuild on env changes, so a stale cache keeps old flags.
           prefix-key: v1-ggml-portable
           key: msvc-${{ steps.msvc.outputs.version }}
 
-      - name: Install dependencies
-        run: npm ci
-
-      # tsc plus the production bundle, so a dependency that breaks the
-      # build (like Tailwind 4's PostCSS change) fails here
-      - name: TypeScript check and build
-        run: npm run build
-
-      - name: Frontend tests
-        run: npm test
-
       - name: Cache ONNX Runtime
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: src-tauri/ort
+          path: core/ort
           key: ort-${{ runner.os }}-${{ hashFiles('scripts/fetch-onnxruntime.mjs') }}
 
       - name: Stage ONNX Runtime
@@ -92,15 +73,15 @@ jobs:
 
       - name: Rust check
         run: cargo check
-        working-directory: src-tauri
+        working-directory: core
 
       - name: Rust clippy
         run: cargo clippy --all-targets -- -D warnings
-        working-directory: src-tauri
+        working-directory: core
 
       - name: Rust tests
         run: cargo test --lib
-        working-directory: src-tauri
+        working-directory: core
         env:
           # A missing ONNX Runtime fails the Silero test instead of skipping it.
           NEXQ_REQUIRE_ORT: "1"
@@ -110,12 +91,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
-
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -124,16 +99,13 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
+          workspaces: .
           prefix-key: v1-ggml-portable
-
-      - name: Install dependencies
-        run: npm ci
 
       - name: Cache ONNX Runtime
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: src-tauri/ort
+          path: core/ort
           key: ort-${{ runner.os }}-${{ hashFiles('scripts/fetch-onnxruntime.mjs') }}
 
       - name: Stage ONNX Runtime
@@ -141,7 +113,7 @@ jobs:
 
       - name: Rust check and tests
         shell: bash
-        working-directory: src-tauri
+        working-directory: core
         env:
           # A missing ONNX Runtime fails the Silero test instead of skipping it.
           NEXQ_REQUIRE_ORT: "1"
@@ -164,12 +136,6 @@ jobs:
             libpipewire-0.3-dev libspa-0.2-dev libdbus-1-dev libasound2-dev libssl-dev \
             clang libclang-dev cmake ninja-build unzip
 
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
-
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -178,16 +144,13 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
+          workspaces: .
           prefix-key: v1-ggml-portable
-
-      - name: Install dependencies
-        run: npm ci
 
       - name: Cache ONNX Runtime
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: src-tauri/ort
+          path: core/ort
           key: ort-${{ runner.os }}-${{ hashFiles('scripts/fetch-onnxruntime.mjs') }}
 
       - name: Stage ONNX Runtime
@@ -195,7 +158,7 @@ jobs:
 
       - name: Rust check and tests
         shell: bash
-        working-directory: src-tauri
+        working-directory: core
         env:
           # A missing ONNX Runtime fails the Silero test instead of skipping it.
           NEXQ_REQUIRE_ORT: "1"

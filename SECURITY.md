@@ -77,7 +77,7 @@ untrusted comment: minisign public key: 333EFC94A407E29A
 RWSa4geklPw+Mw1zySvTddemXH0UFe2fq9ds6KpXfEylBTf9GbrrivlR
 ```
 
-Key ID `333EFC94A407E29A`. This is the same key as `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`, which holds these two lines base64-encoded.
+Key ID `333EFC94A407E29A`. This is the same key as `plugins.updater.pubkey` in `core/tauri.conf.json`, which holds these two lines base64-encoded.
 
 1. Download the installer and its `.sig` file.
 2. The `.sig` is a base64 encoding of a minisign signature, so decode it first. On Windows: `certutil -decode NexQ_<version>_x64-setup.exe.sig NexQ_<version>_x64-setup.exe.minisig`. On macOS or Linux: `base64 -d < NexQ_<version>_x64-setup.exe.sig > NexQ_<version>_x64-setup.exe.minisig`.

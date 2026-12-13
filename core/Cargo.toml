@@ -1,0 +1,179 @@
+[package]
+name = "nexq_core"
+version = "3.7.0"
+description = "AI Meeting Assistant & Real-Time Interview Copilot"
+authors = ["NexQ"]
+edition = "2021"
+
+[lib]
+name = "nexq_lib"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+# Product binary stays nexq.exe (NSIS, MCP installers, locale strings).
+# Package name is nexq_core; freeze renames the shipped exe to nexq-core.exe at packaging.
+[[bin]]
+name = "nexq"
+path = "src/main.rs"
+
+[features]
+# Headless Sidecar (default): no Tauri, no WebView2. The Python overlay is the UI.
+default = []
+# Old Tauri shell, kept only while the Facade seam is unfinished.
+gui = [
+  "dep:tauri",
+  "dep:tauri-build",
+  "dep:tauri-plugin-dialog",
+  "dep:tauri-plugin-fs",
+  "dep:tauri-plugin-global-shortcut",
+  "dep:tauri-plugin-notification",
+  "dep:tauri-plugin-os",
+  "dep:tauri-plugin-process",
+  "dep:tauri-plugin-shell",
+  "dep:tauri-plugin-store",
+  "dep:tauri-plugin-updater",
+  "dep:tauri-plugin-single-instance",
+]
+[build-dependencies]
+tauri-build = { version = "2", features = [], optional = true }
+serde_json = "1"
+
+[dependencies]
+regex = "1"
+tauri = { version = "2", features = ["macos-private-api", "tray-icon", "protocol-asset"], optional = true }
+tauri-plugin-dialog = { version = "2", optional = true }
+tauri-plugin-fs = { version = "2", optional = true }
+tauri-plugin-global-shortcut = { version = "2", optional = true }
+tauri-plugin-notification = { version = "2", optional = true }
+tauri-plugin-os = { version = "2", optional = true }
+tauri-plugin-process = { version = "2", optional = true }
+tauri-plugin-shell = { version = "2", optional = true }
+tauri-plugin-store = { version = "2", optional = true }
+tauri-plugin-updater = { version = "2", optional = true }
+tauri-plugin-single-instance = { version = "2", optional = true }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+toml_edit = "0.25"
+tokio = { version = "1", features = ["full"] }
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+reqwest = { version = "0.12", features = ["json", "stream", "multipart", "socks"] }
+async-trait = "0.1"
+futures = "0.3"
+thiserror = "2"
+log = "0.4"
+hound = "3.5"
+pdf-extract = "0.12"
+notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
+lopdf = "0.47"
+tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
+url = "2"
+# Proxy resolution for WebSocket tunnels: the same system/env matcher reqwest uses (src/net)
+hyper-util = { version = "0.1", default-features = false, features = ["client-proxy", "client-proxy-system"] }
+tokio-socks = "0.5"
+base64 = "0.22"
+unicode-normalization = "0.1"
+whisper-rs = "0.16"
+sha2 = "0.11"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+# bounded inflate of PDF streams (workspace_search::safe_extract)
+flate2 = "1"
+# load-dynamic: onnxruntime.dll is bundled and loaded on first use (see src/ort_runtime.rs)
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "ndarray", "tracing", "api-24", "load-dynamic"] }
+ndarray = "0.17"  # Must match ort's ndarray version
+rustfft = "6"
+# WebRTC's echo canceller (AEC3), pure Rust: removes the other side's voice
+# that the microphone picks up from the speakers (src/audio/echo_cancel.rs).
+sonora = "0.3"
+tokenizers = { version = "0.23", default-features = false, features = ["onig"] }
+tar = "0.4"
+bzip2 = "0.6"
+ogg = "0.9"
+libopus_sys = { version = "0.4", features = ["static", "bundled"] }
+# Reads the audio of any file the user adds as a meeting (src/import/decode.rs). Opus goes through libopus above.
+symphonia = { version = "0.5.5", default-features = false, features = ["wav", "pcm", "mp3", "aac", "alac", "flac", "vorbis", "ogg", "isomp4", "mkv"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+encoding_rs = "0.8"
+trash = "5"
+# Calendar from an ICS link (src/calendar): the parser, recurrence rules and time zones
+icalendar = { version = "0.17", default-features = false, features = ["parser"] }
+rrule = "0.14"
+chrono-tz = "0.10"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+cpal = "0.18"
+
+# Windows-specific
+[target.'cfg(windows)'.dependencies]
+# Per-application loopback capture (Them = only the call app), Windows 11 / build 20348+.
+wasapi = "0.28"
+windows = { version = "0.101", features = [
+    "Win32_Security_Credentials",
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Media_SpeechRecognition",
+    "Media_Core",
+    "Foundation",
+    "Foundation_Collections",
+    "Storage_Streams",
+    "Globalization",
+    # SAPI 5.x for Windows Native STT (supports custom audio streams)
+    "Win32_Media_Speech",
+    # COM initialization for SAPI thread
+    "Win32_System_Com",
+    # Audio session enumeration + peak meters (IAudioMeterInformation)
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    # Process info for session monitor
+    "Win32_System_Threading",
+    # Device property store (friendly names)
+    "Win32_UI_Shell_PropertiesSystem",
+    # Window subclassing (stealth mode follows window visibility)
+    "Win32_UI_Shell",
+    # "Show in folder": select a file through the shell API
+    "Win32_UI_Shell_Common",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_System_LibraryLoader",
+    # Screen capture for the Ask shortcut (GDI BitBlt, monitors, per-monitor DPI)
+    "Win32_Graphics_Gdi",
+    "Win32_UI_HiDpi",
+    # Job object: a Check's diagnose run is killed with every process it started
+    "Win32_System_JobObjects",
+    "Win32_Security",
+    # open without following links, final path of a handle (workspace_search::safe_open)
+    "Win32_Storage_FileSystem",
+    # Per-app audio: process list (pid, parent, exe), Windows build number, app icons
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_SystemInformation",
+    "Wdk_System_SystemServices",
+    # Start on Login: the current user's Run key
+    "Win32_System_Registry",
+] }
+
+# Linux-specific
+[target.'cfg(target_os = "linux")'.dependencies]
+# PipeWire host (falls back to ALSA when PipeWire isn't running). An input stream
+# on a sink records what plays to it, which is how the "Them" side is captured.
+cpal = { version = "0.18", features = ["pipewire"] }
+# Secret Service (GNOME Keyring, KWallet, KeePassXC) for API keys
+# (src/credentials/linux_secret_service.rs).
+dbus-secret-service = { version = "4", features = ["crypto-rust"] }
+# fcntl, to keep the AppImage runtime's mount descriptor out of started programs (src/appimage.rs).
+libc = "0.2"
+# KWin's scripting interface, to hide NexQ from screen capture on KDE Plasma (src/linux_capture.rs).
+dbus = "0.9"
+
+# macOS-specific
+[target.'cfg(target_os = "macos")'.dependencies]
+cpal = "0.18"
+# Used by src/commands/stealth_commands.rs to set the overlay NSWindow's
+# `sharingType` to NSWindowSharingNone (equivalent of Windows' WDA_EXCLUDEFROMCAPTURE).
+objc2 = "0.6"
+coreaudio-sys = "0.2"
+core-foundation = "0.10"
+# macOS Keychain credential backend (src/credentials/macos_keychain.rs).
+security-framework = "3"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
